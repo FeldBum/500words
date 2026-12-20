@@ -600,3 +600,8 @@ textarea.letter { font-family: var(--serif); font-size: 16px; line-height: 1.55;
 .form-grid .span2 { grid-column: span 2; }
 .sub-stats { grid-template-columns: repeat(5, 1fr); }
 @media (max-width: 860px) { .sub-stats { grid-template-columns: repeat(2, 1fr); } .form-grid .span2 { grid-column: auto; } }
+.piece-own { background: var(--paper-2); border: 1px solid var(--rule); border-radius: 10px; padding: 12px 14px; margin-top: 8px; }
+.override-status { font-size: 14px; margin: 4px 0 8px; }
+.linkbtn { background: none; border: 0; padding: 0; color: var(--green); text-decoration: underline; cursor: pointer; font: inherit; }
+.template-box summary { cursor: pointer; color: var(--ink-soft); font-size: 15px; margin-top: 6px; }
+textarea.letter-template { font-family: var(--serif); font-size: 15px; line-height: 1.5; }

@@ -805,3 +805,26 @@ test("submission fees: known fees fill in, can be changed, custom venues keep a 
   expect((await c.post("/api/submissions", { venueId: mine.id, projectIds: [p.id] })).data.submission.fee).toBe(7.5);
   expect((await c.post("/api/venues", { name: "Bad Fee", genres: ["nonfiction"], feeAmount: "abc" })).status).toBe(400);
 });
+
+test("per-piece bio and cover letter override the Settings defaults", async () => {
+  const c = await user("piece_letters");
+  await c.put("/api/me/contact", { legalName: "Eli F", email: "eli@example.com", bio: "Default bio." });
+  const a = (await c.post("/api/projects", { type: "short_story", title: "A" })).data.project;
+  const b = (await c.post("/api/projects", { type: "poem", title: "B" })).data.project;
+  let pieces = (await c.get("/api/submit")).data.pieces;
+  expect(pieces.find((x: any) => x.id === a.id)).toMatchObject({ bio: null, coverLetter: null });
+  const r = await c.put(`/api/projects/${a.id}/submit-meta`, { bio: "  Bio for the Jewish story.  ", coverLetter: "Dear {venue}: {title}. {bio}" });
+  expect(r.data).toMatchObject({ bio: "Bio for the Jewish story.", coverLetter: "Dear {venue}: {title}. {bio}" });
+  // Tags edits leave the overrides alone; other pieces are untouched.
+  await c.put(`/api/projects/${a.id}/submit-meta`, { tags: ["jewish"] });
+  pieces = (await c.get("/api/submit")).data.pieces;
+  expect(pieces.find((x: any) => x.id === a.id)).toMatchObject({ bio: "Bio for the Jewish story.", coverLetter: "Dear {venue}: {title}. {bio}", tags: ["jewish"] });
+  expect(pieces.find((x: any) => x.id === b.id)).toMatchObject({ bio: null, coverLetter: null });
+  // Back to default: null or blank.
+  expect((await c.put(`/api/projects/${a.id}/submit-meta`, { bio: null })).data.bio).toBe(null);
+  expect((await c.put(`/api/projects/${a.id}/submit-meta`, { coverLetter: "   " })).data.coverLetter).toBe(null);
+  expect((await c.get("/api/submit")).data.contact.bio).toBe("Default bio.");
+  // Someone else can't set them.
+  const o = await user("piece_letters_other");
+  expect((await o.put(`/api/projects/${a.id}/submit-meta`, { bio: "x" })).status).toBe(404);
+});

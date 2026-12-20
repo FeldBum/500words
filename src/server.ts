@@ -958,7 +958,7 @@ function contactOf(u: { contact?: any; email?: string | null }) {
 
 async function submittablePieces(userId: number) {
   const rows = await sql`
-    select p.id, p.type, p.title, p.tags, p.ai_themes, p.submit_genre, p.updated_at,
+    select p.id, p.type, p.title, p.tags, p.ai_themes, p.submit_genre, p.submit_bio, p.submit_letter, p.updated_at,
       coalesce(sum(n.words) filter (where n.kind in ('scene','page')), 0)::int as words
     from projects p left join nodes n on n.project_id = p.id
     where p.user_id = ${userId} and p.type in ${sql(SUBMITTABLE_TYPES)}
@@ -966,6 +966,7 @@ async function submittablePieces(userId: number) {
   return rows.map((r: any) => ({
     id: r.id, type: r.type, title: r.title, words: r.words, tags: r.tags || [],
     aiThemes: r.ai_themes || null, genre: defaultGenre(r.type, r.submit_genre), updatedAt: r.updated_at,
+    bio: r.submit_bio ?? null, coverLetter: r.submit_letter ?? null,
   }));
 }
 
@@ -1010,8 +1011,13 @@ route("PUT", "/api/projects/:id/submit-meta", true, async ({ req, params }, user
   const b = await body(req);
   const tags = b.tags !== undefined ? (Array.isArray(b.tags) ? [...new Set(b.tags.filter(isTheme))] : []) : p.tags;
   const genre = b.genre !== undefined ? ((GENRES as readonly string[]).includes(b.genre) ? b.genre : null) : p.submit_genre;
-  await sql`update projects set tags = ${tags}, submit_genre = ${genre} where id = ${p.id}`;
-  return json({ tags, genre: defaultGenre(p.type, genre) });
+  // Per-piece overrides: a string sets it, null or blank goes back to the Settings default.
+  const override = (v: any, max: number, label: string, cur: string | null) =>
+    v === undefined ? cur : v === null ? null : (str(v, max, label).trim() || null);
+  const bio = override(b.bio, 1500, "Bio", p.submit_bio ?? null);
+  const letter = override(b.coverLetter, 6000, "Cover letter", p.submit_letter ?? null);
+  await sql`update projects set tags = ${tags}, submit_genre = ${genre}, submit_bio = ${bio}, submit_letter = ${letter} where id = ${p.id}`;
+  return json({ tags, genre: defaultGenre(p.type, genre), bio, coverLetter: letter });
 });
 
 route("POST", "/api/projects/:id/analyze", true, async ({ params }, user) => {

@@ -2035,7 +2035,7 @@
     async function saveMeta(p, patch) {
       try {
         const r = await api("PUT", `/api/projects/${p.id}/submit-meta`, patch);
-        p.tags = r.tags; p.genre = r.genre;
+        p.tags = r.tags; p.genre = r.genre; p.bio = r.bio; p.coverLetter = r.coverLetter;
       } catch (e) { toast(e.message, true); }
     }
 
@@ -2142,19 +2142,53 @@
       let font = "times";
       let sim = v.simultaneous !== false;
       const genreWord = isPoetry() ? (selected.length > 1 ? "poems" : "poem") : GENRE_WORD[first.genre] || "piece";
+      // Bio and letter template: this piece's own, or the Settings defaults.
+      const defaultBio = c.bio || "";
+      const defaultTemplate = c.coverLetter || d.defaultCoverLetter;
+      const pieceBio = h("textarea", { class: "text", rows: 3, maxlength: 1500, spellcheck: "true" });
+      pieceBio.value = first.bio ?? defaultBio;
+      const pieceTemplate = h("textarea", { class: "text letter-template", rows: 10, maxlength: 6000, spellcheck: "true" });
+      pieceTemplate.value = first.coverLetter ?? defaultTemplate;
+      const bioStatus = h("div", { class: "override-status" });
+      const letterStatus = h("div", { class: "override-status" });
+      const templateBox = h("details", { class: "template-box", open: first.coverLetter != null ? true : null },
+        h("summary", null, "Change the letter template for this piece"),
+        h("p", { class: "faint", style: { fontSize: "14px", margin: "6px 0" } }, "Fill-ins: {venue} {genre} {title} {words} {bio} {simultaneous} {name} {email}. They're filled in for each publication."),
+        pieceTemplate, letterStatus);
+      const drawStatus = () => {
+        const custom = (el, def, label, field) => {
+          const isCustom = el.value.trim() !== def.trim();
+          const box = el === pieceBio ? bioStatus : letterStatus;
+          box.replaceChildren(isCustom
+            ? h("span", null, `Custom ${label} for ${selected.length > 1 ? "these poems" : "this piece"} · `, h("button", { type: "button", class: "linkbtn", onclick: async () => { el.value = def; await saveOverride(field, null); } }, `Use my default ${label}`))
+            : h("span", { class: "faint" }, `Your default ${label} from Settings. Edit it here to change it just for ${selected.length > 1 ? "these poems" : "this piece"}.`));
+        };
+        custom(pieceBio, defaultBio, "bio", "bio");
+        custom(pieceTemplate, defaultTemplate, "letter", "coverLetter");
+      };
+      async function saveOverride(field, value) {
+        for (const p of selected) await saveMeta(p, { [field]: value });
+        drawStatus(); refreshLetter();
+      }
+      const saveSoon = (el, def, field) => debounce(() => saveOverride(field, el.value.trim() === def.trim() ? null : el.value), 700);
+      const saveBio = saveSoon(pieceBio, defaultBio, "bio");
+      const saveTemplate = saveSoon(pieceTemplate, defaultTemplate, "coverLetter");
+      pieceBio.addEventListener("input", () => { drawStatus(); refreshLetter(); saveBio(); });
+      pieceTemplate.addEventListener("input", () => { drawStatus(); refreshLetter(); saveTemplate(); });
       const letterFor = () => {
         const vals = {
           venue: v.name, genre: genreWord, title: isPoetry() && selected.length > 1 ? selected.map((p) => p.title).join("”, “") : first.title,
-          words: isPoetry() ? plural(selected.length, "poem") : `${fmt(words)} words`, bio: c.bio || "", name: c.byline || c.legalName || state.me.displayName,
+          words: isPoetry() ? plural(selected.length, "poem") : `${fmt(words)} words`, bio: pieceBio.value.trim(), name: c.byline || c.legalName || state.me.displayName,
           email: c.email || "", simultaneous: sim ? "This is a simultaneous submission, and I'll let you know right away if it's accepted elsewhere. " : "",
         };
-        return (c.coverLetter || d.defaultCoverLetter).replace(/\{(\w+)\}/g, (m, k) => (k in vals ? vals[k] : m)).replace(/\n{3,}/g, "\n\n").trim();
+        return (pieceTemplate.value || defaultTemplate).replace(/\{(\w+)\}/g, (m, k) => (k in vals ? vals[k] : m)).replace(/\n{3,}/g, "\n\n").trim();
       };
       const letter = h("textarea", { class: "text letter", rows: 12, spellcheck: "true" });
       letter.value = letterFor();
       let letterEdited = false;
-      letter.addEventListener("input", () => { letterEdited = true; });
-      const refreshLetter = () => { if (!letterEdited) letter.value = letterFor(); };
+      const refill = h("button", { type: "button", class: "btn ghost small", style: { display: "none" }, onclick: () => { letterEdited = false; refill.style.display = "none"; letter.value = letterFor(); } }, "Start over from the template");
+      letter.addEventListener("input", () => { letterEdited = true; refill.style.display = ""; });
+      function refreshLetter() { if (!letterEdited) letter.value = letterFor(); }
       const dlUrl = () => `/api/submit/package.docx?ids=${selected.map((p) => p.id).join(",")}&blind=${blind ? 1 : 0}&font=${font}`;
       const dl = h("a", { class: "btn primary", href: dlUrl() }, "Download manuscript (.docx)");
       const sentOn = h("input", { class: "text", type: "date", value: today(), max: today(), style: { maxWidth: "190px" } });
@@ -2198,12 +2232,15 @@
             dl)),
           h("div", { class: "pkg-step" }, h("span", { class: "num" }, "2"), h("div", null,
             h("h3", null, "The cover letter"),
-            h("p", { class: "muted" }, "Filled in from your template in Settings. Change anything you like here."),
+            h("div", { class: "piece-own" },
+              h("label", { class: "field" }, h("span", null, selected.length > 1 ? "Bio for these poems" : "Bio for this piece"), pieceBio), bioStatus,
+              templateBox),
+            h("p", { class: "muted", style: { marginTop: "14px" } }, `The letter for ${v.name}. Changes here are just for this send.`),
             opt("Say it's a simultaneous submission", h("input", { type: "checkbox", checked: sim, onchange: (e) => { sim = e.target.checked; refreshLetter(); } })),
             letter,
             h("div", { class: "row", style: { marginTop: "8px" } }, h("button", { class: "btn", onclick: async () => {
               try { await navigator.clipboard.writeText(letter.value); toast("Cover letter copied."); } catch { letter.select(); document.execCommand("copy"); toast("Cover letter copied."); }
-            } }, "Copy cover letter")))),
+            } }, "Copy cover letter"), refill))),
           h("div", { class: "pkg-step" }, h("span", { class: "num" }, "3"), h("div", null, h("h3", null, "Send it"), sendStep)),
           h("div", { class: "pkg-step" }, h("span", { class: "num" }, "4"), h("div", null,
             h("h3", null, "Track it"),
@@ -2219,6 +2256,7 @@
                   go("/submit");
                 } catch (e) { toast(e.message, true); }
               } }, "I've sent it — add to my tracker"))))));
+      drawStatus();
     }
 
     shell(h("div", { class: "page" },
@@ -2392,7 +2430,7 @@
         h("div", { class: "hint" }, "A new goal starts today. Past days keep the goal they had, so your streak and calendar stay honest.")),
       h("div", { class: "card stack", style: { marginTop: "18px" }, id: "submission-details" },
         h("h2", null, "Submission details"),
-        h("p", { class: "muted", style: { margin: "0", fontSize: "15.5px" } }, "Used on the first page of your submission manuscripts and in your cover letters. Only you see these."),
+        h("p", { class: "muted", style: { margin: "0", fontSize: "15.5px" } }, "Used on the first page of your submission manuscripts and in your cover letters. Only you see these. Your bio and cover letter here are the defaults — you can change them for any one piece when you send it."),
         cField("legalName", "Legal name", { autocomplete: "name", maxlength: 120 }, "Goes in the contact block so editors can pay you."),
         cField("byline", "Byline (pen name)", { maxlength: 120 }, "The name to print with your work. Leave empty to use your legal name."),
         cField("address", "Mailing address", { rows: 3, maxlength: 400, autocomplete: "street-address" }),

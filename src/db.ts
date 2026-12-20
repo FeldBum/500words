@@ -133,6 +133,8 @@ const MIGRATIONS: string[] = [
   `,
   // 5: what each submission cost (null = not recorded)
   `alter table submissions add column fee_cents int;`,
+  // 6: per-piece bio and cover-letter template (null = use the writer's defaults)
+  `alter table projects add column submit_bio text; alter table projects add column submit_letter text;`,
 ];
 
 export async function migrate() {
