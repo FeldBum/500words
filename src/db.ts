@@ -87,6 +87,50 @@ const MIGRATIONS: string[] = [
   alter table projects add column share_titles boolean not null default true;
   alter table projects add column share_breaks boolean not null default true;
   `,
+  // 4: adjustable daily goal + submissions
+  `
+  alter table users add column goal int not null default 500;
+  alter table users add column contact jsonb not null default '{}';
+  create table goal_history (
+    user_id int not null references users(id) on delete cascade,
+    day date not null,
+    goal int not null,
+    primary key (user_id, day)
+  );
+  alter table projects add column tags text[] not null default '{}';
+  alter table projects add column ai_themes jsonb;
+  alter table projects add column submit_genre text;
+  create table venues (
+    id serial primary key,
+    slug text unique,
+    owner_id int references users(id) on delete cascade,
+    data jsonb not null,
+    created_at timestamptz not null default now()
+  );
+  create index venues_owner on venues(owner_id);
+  create table submissions (
+    id serial primary key,
+    user_id int not null references users(id) on delete cascade,
+    venue_id int references venues(id) on delete set null,
+    venue_name text not null,
+    venue_url text not null default '',
+    project_ids int[] not null default '{}',
+    title text not null,
+    words int not null default 0,
+    status text not null default 'sent',
+    sent_at date not null,
+    responded_at date,
+    notes text not null default '',
+    created_at timestamptz not null default now()
+  );
+  create index submissions_user on submissions(user_id);
+  create table ai_usage (
+    user_id int not null references users(id) on delete cascade,
+    day date not null,
+    calls int not null default 0,
+    primary key (user_id, day)
+  );
+  `,
 ];
 
 export async function migrate() {

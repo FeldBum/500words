@@ -3,7 +3,9 @@
 // completions, rewrites or generated text. Every word is the writer's own.
 
 (() => {
-  const GOAL = 500;
+  // The daily goal is per writer (default 500); each past day keeps its own.
+  const goal = () => (state.me && state.me.goal) || 500;
+  const goalText = () => (goal() === 500 ? "500" : fmt(goal()));
   const TYPES = {
     novel: { label: "Novel", container: "chapter", containerLabel: "Chapter", plural: "Novels", spine: "#2f5b4c", blurb: "Chapters and scenes, characters and plot." },
     short_story: { label: "Short story", container: null, plural: "Short stories", spine: "#8a4b2e", blurb: "Scenes in order, with an overview and characters." },
@@ -414,7 +416,10 @@
       if (path === "/stats") return await renderStats();
       if (path === "/friends") return await renderFriends();
       if ((m = path.match(/^\/w\/([a-z0-9_]+)$/))) return await renderWriter(m[1]);
-      if (path === "/settings") return renderSettings();
+      if (path === "/settings") return await renderSettings();
+      if (path === "/submit") return await renderSubmit();
+      if (path === "/submit/new") return await renderSubmitNew();
+      if (path === "/submit/venues") return await renderVenues();
       shell(h("div", { class: "page narrow" }, h("h1", null, "Not on the shelves"), h("p", { class: "muted" }, "That page doesn't exist. ", link("/", null, "Back to your desk"), ".")));
     } catch (e) {
       if (e.status === 404) {
@@ -440,13 +445,13 @@
   function updateMeter(words) {
     state.todayWords = words;
     if (meterEl) {
-      meterEl._fill.style.width = Math.min(100, (words / GOAL) * 100) + "%";
+      meterEl._fill.style.width = Math.min(100, (words / goal()) * 100) + "%";
       meterEl._num.textContent = "";
-      meterEl._num.append(fmt(words), h("small", null, ` / ${GOAL} today`));
-      meterEl.classList.toggle("done", words >= GOAL);
+      meterEl._num.append(fmt(words), h("small", null, ` / ${fmt(goal())} today`));
+      meterEl.classList.toggle("done", words >= goal());
     }
     const fm = document.querySelector(".focus-meter");
-    if (fm) fm.textContent = `${fmt(words)} / ${GOAL}`;
+    if (fm) fm.textContent = `${fmt(words)} / ${fmt(goal())}`;
   }
   async function refreshToday() {
     try {
@@ -465,6 +470,7 @@
       h("nav", { class: "topnav" },
         link("/", { class: on("/") }, "Desk"),
         link("/stats", { class: on("/stats") }, "Stats"),
+        link("/submit", { class: on("/submit") }, "Submit"),
         link("/friends", { class: on("/friends") || (p.startsWith("/w/") ? "on" : null) }, "Friends"),
         link("/settings", { class: on("/settings") }, "Settings")),
       h("div", { class: "spacer" }),
@@ -712,7 +718,7 @@
           h("label", { class: "field" }, h("span", null, "Title"), title),
           h("div", { style: { height: "14px" } }), opts,
           h("div", { class: "label", style: { margin: "18px 0 8px" } }, "Preview"), preview,
-          h("p", { class: "faint", style: { fontSize: "14px" } }, "Imported words are already written, so they don't count toward today's 500. You can rename, reorder or merge scenes afterward."),
+          h("p", { class: "faint", style: { fontSize: "14px" } }, "Imported words are already written, so they don't count toward today's goal. You can rename, reorder or merge scenes afterward."),
           err,
           h("div", { class: "actions" }, h("button", { type: "button", class: "btn ghost", onclick: step1 }, "Back"), go));
       }
@@ -730,8 +736,9 @@
     const greet = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
     const first = (state.me.displayName || state.me.username).split(" ")[0];
 
-    const left = Math.max(0, GOAL - stats.todayWords);
-    const pct = Math.min(1, stats.todayWords / GOAL);
+    const G = stats.goal || goal();
+    const left = Math.max(0, G - stats.todayWords);
+    const pct = Math.min(1, stats.todayWords / G);
     const R = 52, C = 2 * Math.PI * R;
     const ring = h("div", { class: "ring" },
       h("svg", { viewBox: "0 0 120 120" },
@@ -739,8 +746,8 @@
         h("circle", { class: "prog", cx: 60, cy: 60, r: R, fill: "none", "stroke-width": 9, "stroke-linecap": "round", "stroke-dasharray": C, "stroke-dashoffset": C * (1 - pct) })),
       h("div", { class: "in" }, h("b", null, fmt(stats.todayWords)), h("small", null, "today")));
     let line;
-    if (stats.todayWords >= GOAL) line = "Today's five hundred are written. Anything more is a gift.";
-    else if (stats.todayWords === 0) line = stats.streak > 0 ? `Your ${plural(stats.streak, "day")} streak is waiting on today's pages.` : "The page is blank and the lamp is on. Five hundred words and you're done.";
+    if (stats.todayWords >= G) line = G === 500 ? "Today's five hundred are written. Anything more is a gift." : `Today's ${fmt(G)} are written. Anything more is a gift.`;
+    else if (stats.todayWords === 0) line = stats.streak > 0 ? `Your ${plural(stats.streak, "day")} streak is waiting on today's pages.` : (G === 500 ? "The page is blank and the lamp is on. Five hundred words and you're done." : `The page is blank and the lamp is on. ${fmt(G)} words and you're done.`);
     else line = `${fmt(left)} to go. You're ${Math.round(pct * 100)}% of the way there.`;
 
     const todayCard = h("div", { class: "card today-card" }, ring,
@@ -1022,6 +1029,7 @@
         { text: "Change type…", onClick: convert },
         { text: "Read, export or download", onClick: () => go(`/p/${pid}/read`) },
         { text: "Share…", onClick: () => shareDialog(pid, project.title) },
+        ...(SUBMITTABLE.includes(project.type) ? [{ text: "Send it out…", onClick: async () => { if (leaveGuard) await leaveGuard(); go(`/submit/new?piece=${pid}`); } }] : []),
         "-",
         { text: "Delete project", danger: true, onClick: deleteProject },
       ]);
@@ -1120,7 +1128,7 @@
       const scenes = kids(c.id);
       const cards = h("div", { class: "cards" }, scenes.map((s, i) => {
         const t = noAI(h("input", { value: s.title, maxlength: 200, placeholder: "Scene title" }));
-        const sum = noAI(h("textarea", { placeholder: "What happens here? (planning notes — they don't count toward your 500)", rows: 2 }));
+        const sum = noAI(h("textarea", { placeholder: "What happens here? (planning notes — they don't count toward your daily goal)", rows: 2 }));
         sum.value = s.summary;
         const save = debounce(async () => {
           try {
@@ -1203,7 +1211,7 @@
     async function removeNode(nd) {
       const isC = nd.kind === "chapter" || nd.kind === "act";
       const what = isC ? `${nd.title || "this " + def.containerLabel.toLowerCase()} and every scene in it` : `“${nd.title || "this " + nd.kind}”`;
-      const ok = await confirmBox("Delete for good?", `This removes ${what}. Words you wrote today still count toward your 500.`, "Delete", true);
+      const ok = await confirmBox("Delete for good?", `This removes ${what}. Words you wrote today still count toward your goal.`, "Delete", true);
       if (!ok) return;
       try {
         leaveGuard = null;
@@ -1300,7 +1308,7 @@
         pendingPasted += n;
         if (!store("w5-paste-note")) {
           store("w5-paste-note", "1");
-          toast("Pasted words go in your project, but they don't count toward the daily 500.");
+          toast("Pasted words go in your project, but they don't count toward your daily goal.");
         }
       };
       // Paste and drop come in as plain text (formatting from elsewhere is dropped).
@@ -1380,7 +1388,7 @@
       const title = nd.kind === "overview" ? null : noAI(h("input", { class: "title-input", value: nd.title, maxlength: 200, placeholder: isChar ? "Name" : "Scene title" }));
       let notes = null, notesWrap = null;
       if (isScene || isChar) {
-        notes = noAI(h("textarea", { class: "notes", rows: 2, placeholder: isScene ? "What happens here? Planning notes — they don't count toward your 500." : (TYPES[project.type].people ? "In a line: who are they to you?" : "In a line: who are they, and what do they want?") }));
+        notes = noAI(h("textarea", { class: "notes", rows: 2, placeholder: isScene ? "What happens here? Planning notes — they don't count toward your daily goal." : (TYPES[project.type].people ? "In a line: who are they to you?" : "In a line: who are they, and what do they want?") }));
         notes.value = nd.summary;
         const open = !!nd.summary || isChar;
         notesWrap = h("div", { style: { display: open ? "" : "none" } }, notes);
@@ -1431,6 +1439,7 @@
             { text: "Turn it into…", onClick: convert },
             { text: "Export or download", onClick: async () => { if (leaveGuard) await leaveGuard(); go(`/p/${pid}/read`); } },
             { text: "Share…", onClick: () => shareDialog(pid, project.title) },
+            { text: "Send it out…", onClick: async () => { if (leaveGuard) await leaveGuard(); go(`/submit/new?piece=${pid}`); } },
             { text: "Focus mode", onClick: () => setFocus(true) },
             "-",
             { text: "Delete", danger: true, onClick: deleteProject },
@@ -1673,8 +1682,9 @@
   }
 
   // ---------- stats ----------
-  function heatmap(history, today, weeks = 26) {
+  function heatmap(history, today, weeks = 26, currentGoal = goal()) {
     const by = new Map(history.map((d) => [d.day, d.words]));
+    const gOf = new Map(history.map((d) => [d.day, d.goal || 500]));
     const t = new Date(today + "T12:00:00Z");
     const end = new Date(t); end.setUTCDate(end.getUTCDate() + (6 - end.getUTCDay()));
     const start = new Date(end); start.setUTCDate(start.getUTCDate() - (weeks * 7 - 1));
@@ -1683,25 +1693,27 @@
       const k = d.toISOString().slice(0, 10);
       const w = by.get(k) || 0;
       const future = k > today;
-      const lvl = future ? "future" : w >= GOAL ? "l3" : w >= GOAL / 2 ? "l2" : w > 0 ? "l1" : "";
+      const G = gOf.get(k) || currentGoal;
+      const lvl = future ? "future" : w >= G ? "l3" : w >= G / 2 ? "l2" : w > 0 ? "l1" : "";
       const label = new Date(k + "T12:00:00Z").toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
       cells.push(h("i", { class: `${lvl}${k === today ? " today" : ""}`, title: future ? "" : `${label}: ${plural(w, "word")}` }));
     }
     return h("div", null,
       h("div", { class: "heat-wrap" }, h("div", { class: "heat" }, cells)),
-      h("div", { class: "heat-legend" }, "None", h("i", { style: { background: "var(--heat-0)" } }), h("i", { style: { background: "var(--heat-1)" } }), h("i", { style: { background: "var(--heat-2)" } }), h("i", { style: { background: "var(--heat-3)" } }), "500+"));
+      h("div", { class: "heat-legend" }, "None", h("i", { style: { background: "var(--heat-0)" } }), h("i", { style: { background: "var(--heat-1)" } }), h("i", { style: { background: "var(--heat-2)" } }), h("i", { style: { background: "var(--heat-3)" } }), "Goal met"));
   }
-  function weekBars(history, today) {
+  function weekBars(history, today, currentGoal = goal()) {
     const by = new Map(history.map((d) => [d.day, d.words]));
+    const gOf = new Map(history.map((d) => [d.day, d.goal || 500]));
     const days = [];
     const t = new Date(today + "T12:00:00Z");
     for (let i = 6; i >= 0; i--) { const d = new Date(t); d.setUTCDate(d.getUTCDate() - i); days.push(d.toISOString().slice(0, 10)); }
-    const max = Math.max(GOAL, ...days.map((d) => by.get(d) || 0));
+    const max = Math.max(currentGoal, ...days.map((d) => by.get(d) || 0));
     return h("div", { class: "week-bars" }, days.map((d) => {
       const w = by.get(d) || 0;
       return h("div", { class: "col" },
         h("span", { class: "v" }, w ? fmt(w) : ""),
-        h("div", { class: "b" + (w >= GOAL ? " met" : ""), style: { height: Math.max(2, (w / max) * 110) + "px" } }),
+        h("div", { class: "b" + (w >= (gOf.get(d) || currentGoal) ? " met" : ""), style: { height: Math.max(2, (w / max) * 110) + "px" } }),
         h("small", null, d === today ? "Today" : new Date(d + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" })));
     }));
   }
@@ -1709,7 +1721,7 @@
     return h("div", { class: "bignums" },
       h("div", { class: "bignum" }, h("b", null, fmt(s.streak)), h("span", null, "day streak")),
       h("div", { class: "bignum" }, h("b", null, fmt(s.longestStreak)), h("span", null, "longest streak")),
-      h("div", { class: "bignum" }, h("b", null, fmt(s.daysMet)), h("span", null, "days at 500+")),
+      h("div", { class: "bignum" }, h("b", null, fmt(s.daysMet)), h("span", null, "days at goal")),
       h("div", { class: "bignum" }, h("b", null, fmt(s.totalWords)), h("span", null, "words written")));
   }
   async function renderStats() {
@@ -1719,16 +1731,16 @@
     const weekTotal = s.history.filter((d) => d.day > new Date(new Date(s.today + "T12:00:00Z").getTime() - 7 * 86400000).toISOString().slice(0, 10)).reduce((a, d) => a + d.words, 0);
     shell(h("div", { class: "page" },
       h("div", { class: "label" }, "Your record"),
-      h("h1", null, s.todayWords >= GOAL ? "Today's 500: done." : `${fmt(Math.max(0, GOAL - s.todayWords))} words to go today.`),
+      h("h1", null, s.todayWords >= s.goal ? `Today's ${fmt(s.goal)}: done.` : `${fmt(Math.max(0, s.goal - s.todayWords))} words to go today.`),
       bignums(s),
       h("div", { class: "card" },
         h("div", { class: "row", style: { justifyContent: "space-between" } }, h("h2", null, "The last seven days"), h("span", { class: "faint" }, plural(weekTotal, "word"))),
-        weekBars(s.history, s.today)),
+        weekBars(s.history, s.today, s.goal)),
       h("div", { class: "card", style: { marginTop: "18px" } },
         h("h2", { style: { marginBottom: "14px" } }, "Six months at the desk"),
-        heatmap(s.history, s.today)),
+        heatmap(s.history, s.today, 26, s.goal)),
       h("p", { class: "faint", style: { fontSize: "15px", marginTop: "18px" } },
-        "Your 500 counts every word you write in a day across all your projects. Pasted text and planning notes don't count. ",
+        `Your daily goal is ${fmt(s.goal)} words, counted across everything you write in a day. Pasted and imported text and planning notes don't count. `,
         state.me.isPublic ? "Friends can see these numbers (never your writing). " : "These numbers are private. ",
         link("/settings", null, "Change that"), ".")));
   }
@@ -1791,14 +1803,481 @@
       w.stats ? [
         h("p", { class: "muted", style: { fontSize: "18px" } }, w.stats.todayWords >= w.stats.goal ? `Wrote ${fmt(w.stats.todayWords)} words today. Done.` : `${fmt(w.stats.todayWords)} of ${w.stats.goal} words today.`),
         bignums(w.stats),
-        h("div", { class: "card" }, h("h2", { style: { marginBottom: "14px" } }, "Six months at the desk"), heatmap(w.history, w.today)),
+        h("div", { class: "card" }, h("h2", { style: { marginBottom: "14px" } }, "Six months at the desk"), heatmap(w.history, w.today, 26, w.stats.goal)),
       ] : h("div", { class: "empty-desk", style: { marginTop: "26px" } }, h("h2", null, "Private"), h("p", null, `${w.displayName} keeps their stats private.`))));
   }
 
+  // ---------- submissions ----------
+  const fillEl = (el, ...kids) => el.replaceChildren(...kids.flat(Infinity).filter((k) => k != null && k !== false).map((k) => (k instanceof Node ? k : document.createTextNode(String(k)))));
+  const GENRE_LABEL = { fiction: "Fiction", flash: "Flash fiction", nonfiction: "Essay / nonfiction", article: "Article / op-ed", poetry: "Poetry" };
+  const GENRE_WORD = { fiction: "short story", flash: "flash fiction", nonfiction: "essay", article: "article", poetry: "poems" };
+  const METHOD_LABEL = { submittable: "Submittable", email: "Email", form: "Online form", pitch: "Pitch first", duosuma: "Duosuma", mail: "Mail" };
+  const STATUS_LABEL = { sent: "Out", accepted: "Accepted", declined: "Declined", withdrawn: "Withdrawn", no_response: "No response" };
+  const SUBMITTABLE = ["short_story", "personal_essay", "article", "poem", "freeform"];
+  const today = () => { try { return new Intl.DateTimeFormat("en-CA", { timeZone: state.me.timezone }).format(new Date()); } catch { return new Date().toISOString().slice(0, 10); } };
+  const prettyDate = (d) => new Date(d + "T12:00:00Z").toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+  const daysSince = (d) => Math.max(0, Math.round((new Date(today() + "T12:00:00Z") - new Date(d + "T12:00:00Z")) / 86400000));
+
+  function pieceGenres(genre, words) {
+    if (!genre) return [];
+    if (genre === "fiction") return words <= 1000 ? ["fiction", "flash"] : ["fiction"];
+    if (genre === "flash") return ["flash", "fiction"];
+    if (genre === "article") return ["article", "nonfiction"];
+    return [genre];
+  }
+
+  // How well a publication fits what's being sent.
+  function venueFit(v, sel, themes) {
+    const words = sel.reduce((a, p) => a + p.words, 0);
+    const genre = sel[0] && sel[0].genre;
+    const gs = pieceGenres(genre, words);
+    const match = gs.find((g) => (v.genres || []).includes(g));
+    if (!match) return null;
+    const vt = v.themes || [];
+    const hits = vt.filter((t) => themes.includes(t));
+    if (vt.length && !hits.length && !v.general) return null; // a niche venue for other subjects
+    const problems = [];
+    if (genre === "poetry") {
+      if (v.maxPoems && sel.length > v.maxPoems) problems.push(`Takes up to ${v.maxPoems} poems`);
+    } else {
+      const lim = (v.maxWords || {})[match] ?? (match === "flash" ? (v.maxWords || {}).fiction : undefined);
+      if (lim && words > lim) problems.push(`Over its ${fmt(lim)}-word limit`);
+      if (v.minWords && words < v.minWords) problems.push(`Wants at least ${fmt(v.minWords)} words`);
+    }
+    let score = hits.length * 10 + (v.pays === "yes" ? 2 : v.pays === "token" ? 1 : 0) + (v.fee === "free" ? 1 : 0) - problems.length * 20;
+    if (!vt.length || v.general) score += 1;
+    return { match, hits, problems, score };
+  }
+
+  function venueBadges(v, fit) {
+    const b = [];
+    for (const g of v.genres || []) b.push(h("span", { class: "badge" + (fit && fit.match === g ? " on" : "") }, GENRE_LABEL[g] || g));
+    const lim = fit && v.maxWords && (v.maxWords[fit.match] ?? (fit.match === "flash" ? v.maxWords.fiction : undefined));
+    if (lim) b.push(h("span", { class: "badge" }, `≤ ${fmt(lim)} words`));
+    if (v.maxPoems && (!fit || fit.match === "poetry")) b.push(h("span", { class: "badge" }, `≤ ${v.maxPoems} poems`));
+    if (v.pays === "yes") b.push(h("span", { class: "badge good" }, "Pays"));
+    if (v.pays === "token") b.push(h("span", { class: "badge" }, "Small payment"));
+    if (v.pays === "no") b.push(h("span", { class: "badge" }, "Unpaid"));
+    if (v.fee === "free") b.push(h("span", { class: "badge good" }, "No fee"));
+    if (v.fee === "fee") b.push(h("span", { class: "badge warn" }, "Fee"));
+    if (v.fee === "some") b.push(h("span", { class: "badge warn" }, "Fee sometimes"));
+    if (v.simultaneous === true) b.push(h("span", { class: "badge" }, "Simultaneous OK"));
+    if (v.simultaneous === false) b.push(h("span", { class: "badge warn" }, "No simultaneous"));
+    b.push(h("span", { class: "badge" }, METHOD_LABEL[v.method] || v.method));
+    if (v.period) b.push(h("span", { class: "badge" }, v.period));
+    if (v.custom) b.push(h("span", { class: "badge" }, "Added by you"));
+    return h("div", { class: "badges" }, b);
+  }
+
+  function contactMissing(c) {
+    const miss = [];
+    if (!c.legalName) miss.push("legal name");
+    if (!c.email) miss.push("email");
+    if (!c.address) miss.push("mailing address");
+    if (!c.bio) miss.push("bio");
+    return miss;
+  }
+
+  function subNav(active) {
+    return h("div", { class: "tabs", style: { marginBottom: "22px" } },
+      h("button", { class: active === "tracker" ? "on" : "", onclick: () => go("/submit") }, "My submissions"),
+      h("button", { class: active === "new" ? "on" : "", onclick: () => go("/submit/new") }, "New submission"),
+      h("button", { class: active === "venues" ? "on" : "", onclick: () => go("/submit/venues") }, "Publications"));
+  }
+
+  async function renderSubmit() {
+    document.title = "Submissions · 500words";
+    const d = await api("GET", "/api/submit");
+    const subs = d.submissions;
+    const out = subs.filter((x) => x.status === "sent");
+    const miss = contactMissing(d.contact);
+    const byPiece = new Map();
+    for (const sb of subs) for (const pid of sb.projectIds) { if (!byPiece.has(pid)) byPiece.set(pid, []); byPiece.get(pid).push(sb); }
+    // Accepted pieces that are still out elsewhere.
+    const warnings = [];
+    for (const sb of subs.filter((x) => x.status === "accepted")) {
+      const others = new Set();
+      for (const pid of sb.projectIds) for (const o of byPiece.get(pid) || []) if (o.id !== sb.id && o.status === "sent") others.add(o);
+      if (others.size) warnings.push({ sb, others: [...others] });
+    }
+    const setStatus = async (sb, status) => {
+      try { await api("PUT", `/api/submissions/${sb.id}`, { status }); render(); } catch (e) { toast(e.message, true); }
+    };
+    const row = (sb) => {
+      const sel = h("select", { class: "text small-select", onchange: (e) => setStatus(sb, e.target.value) },
+        Object.entries(STATUS_LABEL).map(([k, v]) => h("option", { value: k, selected: sb.status === k ? true : null }, v)));
+      const notes = h("button", { class: "btn ghost small", onclick: async () => {
+        const t = await modal((box, close) => {
+          const ta = h("textarea", { class: "text", rows: 5, autofocus: true }); ta.value = sb.notes || "";
+          box.append(h("h2", null, "Notes"), h("p", { class: "muted", style: { marginTop: "-6px" } }, `${sb.title} → ${sb.venueName}`), ta,
+            h("div", { class: "actions" }, h("button", { class: "btn ghost", onclick: () => close(null) }, "Cancel"), h("button", { class: "btn primary", onclick: () => close(ta.value) }, "Save")));
+        });
+        if (t == null) return;
+        try { await api("PUT", `/api/submissions/${sb.id}`, { notes: t }); render(); } catch (e) { toast(e.message, true); }
+      } }, sb.notes ? "Notes ✎" : "Add note");
+      return h("div", { class: "sub-row status-" + sb.status },
+        h("div", { style: { minWidth: "0" } },
+          h("div", { class: "sub-title" }, sb.title),
+          h("div", { class: "faint", style: { fontSize: "14.5px" } }, "to ", sb.venueUrl ? h("a", { href: sb.venueUrl, target: "_blank", rel: "noopener noreferrer" }, sb.venueName) : sb.venueName,
+            ` · sent ${prettyDate(sb.sentAt)}`, sb.status === "sent" ? ` · ${plural(daysSince(sb.sentAt), "day")} out` : sb.respondedAt ? ` · ${STATUS_LABEL[sb.status].toLowerCase()} ${prettyDate(sb.respondedAt)}` : ""),
+          sb.notes ? h("div", { class: "sub-notes" }, sb.notes) : null),
+        h("div", { class: "row", style: { gap: "6px" } }, sel, notes,
+          h("div", { class: "menu-wrap" }, h("button", { class: "iconbtn", title: "More", onclick: (e) => popMenu(e.currentTarget, [
+            { text: "Remove from tracker", danger: true, onClick: async () => { if (await confirmBox("Remove this submission?", "It comes off your tracker. Nothing is sent to the publication.", "Remove", true)) { await api("DELETE", `/api/submissions/${sb.id}`); render(); } } },
+          ]) }, icon(ICONS.more)))));
+    };
+    shell(h("div", { class: "page narrow" },
+      h("div", { class: "label" }, "Sending work out"),
+      h("h1", { style: { marginBottom: "16px" } }, "Submissions"),
+      subNav("tracker"),
+      miss.length ? h("div", { class: "pledge", style: { marginBottom: "18px" } }, `Before you send anything, add your ${miss.join(", ")} in `, link("/settings#submission-details", null, "Settings → Submission details"), ". They go on your manuscripts and cover letters.") : null,
+      warnings.map((w) => h("div", { class: "alert" },
+        h("b", null, `“${w.sb.title}” was accepted by ${w.sb.venueName}.`), " Withdraw it from the others:",
+        h("div", { class: "row wrap", style: { marginTop: "8px" } }, w.others.map((o) =>
+          h("button", { class: "btn small", onclick: () => setStatus(o, "withdrawn") }, `Mark withdrawn at ${o.venueName}`))))),
+      h("div", { class: "sub-stats" },
+        h("div", null, h("b", null, fmt(out.length)), h("span", null, "out now")),
+        h("div", null, h("b", null, fmt(subs.filter((x) => x.status === "accepted").length)), h("span", null, "accepted")),
+        h("div", null, h("b", null, fmt(subs.filter((x) => x.status === "declined").length)), h("span", null, "declined")),
+        h("div", null, h("b", null, fmt(subs.length)), h("span", null, "sent in all"))),
+      subs.length ? h("div", { class: "stack" }, subs.map(row))
+        : h("div", { class: "empty-desk" }, h("h2", null, "Nothing out yet"), h("p", null, "Pick a finished story, essay or set of poems, find publications that suit it, and 500words will package it the way editors expect."),
+          h("button", { class: "btn primary", onclick: () => go("/submit/new") }, "Start a submission"))));
+    if (location.hash) { const el = document.getElementById(location.hash.slice(1)); if (el) el.scrollIntoView(); }
+  }
+
+  async function renderSubmitNew() {
+    document.title = "New submission · 500words";
+    const [d, { venues }] = await Promise.all([api("GET", "/api/submit"), api("GET", "/api/venues")]);
+    const pieces = d.pieces;
+    const pre = Number(new URLSearchParams(location.search).get("piece"));
+    let selected = pieces.filter((p) => p.id === pre);
+    let step = selected.length ? 2 : 1;
+    let chosen = null;
+    let filters = { pays: false, free: false, sim: false, fits: true, q: "" };
+    const area = h("div");
+
+    const themesOf = () => [...new Set(selected.flatMap((p) => p.tags || []))];
+    const isPoetry = () => selected.length && selected.every((p) => p.genre === "poetry");
+
+    function draw() {
+      if (step === 1) drawPick();
+      else if (step === 2) drawMatch();
+      else drawPackage();
+      window.scrollTo(0, 0);
+    }
+
+    function stepper() {
+      const st = (n, label) => h("button", { class: "step" + (step === n ? " on" : step > n ? " done" : ""), disabled: n > step ? true : null, onclick: () => { if (n < step) { step = n; draw(); } } }, h("span", null, n), label);
+      return h("div", { class: "steps" }, st(1, "What you're sending"), st(2, "Where it fits"), st(3, "Package & send"));
+    }
+
+    function drawPick() {
+      const sentCount = (pid) => d.submissions.filter((s) => s.projectIds.includes(pid)).length;
+      const card = (p) => {
+        const isSel = selected.some((x) => x.id === p.id);
+        return h("button", { class: "pick" + (isSel ? " on" : ""), onclick: () => {
+          if (p.genre === "poetry" && isPoetry()) {
+            selected = isSel ? selected.filter((x) => x.id !== p.id) : [...selected, p].slice(0, 12);
+          } else selected = isSel ? [] : [p];
+          drawPick();
+        } },
+          h("div", { class: "label" }, TYPES[p.type].label, p.genre && p.type === "freeform" ? ` · ${GENRE_LABEL[p.genre]}` : ""),
+          h("b", null, p.title),
+          h("span", { class: "faint" }, plural(p.words, "word"), sentCount(p.id) ? ` · sent ${plural(sentCount(p.id), "time")}` : ""));
+      };
+      const groups = [["Stories", (p) => p.type === "short_story" || (p.type === "freeform" && ["fiction", "flash"].includes(p.genre))],
+        ["Essays & articles", (p) => ["personal_essay", "article"].includes(p.type) || (p.type === "freeform" && ["nonfiction", "article"].includes(p.genre))],
+        ["Poems", (p) => p.type === "poem" || (p.type === "freeform" && p.genre === "poetry")],
+        ["Freeform pages", (p) => p.type === "freeform" && !p.genre]];
+      fillEl(area, stepper(),
+        h("h2", { style: { margin: "10px 0 6px" } }, "What are you sending?"),
+        h("p", { class: "muted", style: { marginTop: "0" } }, "Pick one story or essay, or several poems to send together. Novels, memoirs, scripts and plays aren't set up for submissions yet."),
+        pieces.length ? groups.map(([label, test]) => {
+          const list = pieces.filter((p) => p.words > 0 && test(p));
+          return list.length ? h("section", { style: { marginTop: "18px" } }, h("div", { class: "label", style: { marginBottom: "8px" } }, label), h("div", { class: "picks" }, list.map(card))) : null;
+        }) : h("div", { class: "empty-desk" }, h("p", null, "Write a short story, essay, article or poem first — then come back to send it out.")),
+        h("div", { class: "actions", style: { justifyContent: "flex-end", display: "flex", marginTop: "24px" } },
+          h("button", { class: "btn primary", disabled: selected.length ? null : true, onclick: () => { step = 2; draw(); } },
+            selected.length > 1 ? `Continue with ${selected.length} poems` : "Continue")));
+    }
+
+    async function saveMeta(p, patch) {
+      try {
+        const r = await api("PUT", `/api/projects/${p.id}/submit-meta`, patch);
+        p.tags = r.tags; p.genre = r.genre;
+      } catch (e) { toast(e.message, true); }
+    }
+
+    function drawMatch() {
+      const first = selected[0];
+      const words = selected.reduce((a, p) => a + p.words, 0);
+      const genreSel = first.type === "freeform" ? h("label", { class: "field", style: { maxWidth: "320px" } }, h("span", null, "What kind of piece is it?"),
+        h("select", { class: "text", onchange: async (e) => { await saveMeta(first, { genre: e.target.value || null }); drawMatch(); } },
+          h("option", { value: "" }, "Choose…"),
+          Object.entries(GENRE_LABEL).map(([k, v]) => h("option", { value: k, selected: first.genre === k ? true : null }, v)))) : null;
+
+      // Themes (the writer's own tags) + optional AI suggestions.
+      const themes = themesOf();
+      const chips = h("div", { class: "chips" }, Object.entries(d.themes).map(([k, t]) =>
+        h("button", { class: "chip" + (themes.includes(k) ? " on" : ""), title: t.about, onclick: async () => {
+          for (const p of selected) {
+            const has = (p.tags || []).includes(k);
+            await saveMeta(p, { tags: has ? p.tags.filter((x) => x !== k) : [...(p.tags || []), k] });
+          }
+          drawMatch();
+        } }, t.label)));
+      const aiBox = h("div", { class: "ai-box" });
+      const drawAi = (res, busy = false, err = "") => {
+        const saved = res || first.aiThemes;
+        fillEl(aiBox, 
+          h("div", { class: "row", style: { justifyContent: "space-between", flexWrap: "wrap", gap: "10px" } },
+            h("div", null, h("b", null, "Not sure which themes fit?"), " An AI can read the piece and suggest some."),
+            d.aiEnabled ? h("button", { class: "btn small", disabled: busy ? true : null, onclick: async () => {
+              drawAi(null, true);
+              try {
+                const r = await api("POST", `/api/projects/${first.id}/analyze`);
+                first.aiThemes = r;
+                drawAi(r);
+              } catch (e) { drawAi(null, false, e.message); }
+            } }, busy ? "Reading…" : saved ? "Ask again" : "Suggest themes") : null),
+          h("div", { class: "faint", style: { fontSize: "13.5px", marginTop: "6px" } },
+            d.aiEnabled ? "This sends the text of “" + first.title + "” to Anthropic's Claude to read. It only picks themes from the list below — it never writes, edits or rates your work, and nothing it says goes into your writing. By default, Anthropic doesn't train its models on text sent through its API."
+              : "AI suggestions aren't switched on for this site yet, so tag it yourself below."),
+          err ? h("div", { class: "error" }, err) : null,
+          saved && saved.themes ? (saved.themes.length ? h("div", { class: "stack", style: { marginTop: "10px" } },
+            saved.themes.map((t) => h("div", { class: "row", style: { gap: "10px", alignItems: "flex-start" } },
+              h("button", { class: "chip" + (themes.includes(t.key) ? " on" : ""), onclick: async () => {
+                if (!themes.includes(t.key)) { for (const p of selected) await saveMeta(p, { tags: [...(p.tags || []), t.key] }); drawMatch(); }
+              } }, (themes.includes(t.key) ? "✓ " : "+ ") + d.themes[t.key].label),
+              h("span", { class: "muted", style: { fontSize: "14.5px" } }, t.why))))
+            : h("p", { class: "muted", style: { fontSize: "14.5px" } }, "It didn't find a strong theme — general literary magazines are the place to start.")) : null);
+      };
+      drawAi(null);
+
+      // Publications that fit.
+      const sentHere = (v) => d.submissions.filter((s) => s.venueId === v.id && s.projectIds.some((id) => selected.some((p) => p.id === id)));
+      let list = venues.map((v) => ({ v, fit: venueFit(v, selected, themes) })).filter((x) => x.fit);
+      if (filters.pays) list = list.filter((x) => x.v.pays === "yes" || x.v.pays === "token");
+      if (filters.free) list = list.filter((x) => x.v.fee === "free" || !x.v.fee);
+      if (filters.sim) list = list.filter((x) => x.v.simultaneous !== false);
+      if (filters.fits) list = list.filter((x) => !x.fit.problems.length);
+      if (filters.q) { const q = filters.q.toLowerCase(); list = list.filter((x) => (x.v.name + " " + (x.v.notes || "")).toLowerCase().includes(q)); }
+      list.sort((a, b) => b.fit.score - a.fit.score || a.v.name.localeCompare(b.v.name));
+      const matched = list.filter((x) => x.fit.hits.length);
+      const rest = list.filter((x) => !x.fit.hits.length);
+      const vcard = (x) => {
+        const prev = sentHere(x.v);
+        return h("div", { class: "venue" + (x.fit.problems.length ? " dim" : "") },
+          h("div", { class: "row", style: { justifyContent: "space-between", alignItems: "flex-start", gap: "12px" } },
+            h("div", { style: { minWidth: "0" } },
+              h("h3", null, x.v.name, " ", x.v.url ? h("a", { href: x.v.url, target: "_blank", rel: "noopener noreferrer", class: "faint", style: { fontSize: "14px" } }, "guidelines ↗") : null),
+              x.fit.hits.length ? h("div", { class: "fit-hits" }, "Looks for: ", x.fit.hits.map((t) => d.themes[t].label).join(", ")) : null),
+            h("button", { class: "btn small primary", onclick: () => { chosen = x.v; step = 3; draw(); } }, "Choose")),
+          venueBadges(x.v, x.fit),
+          x.v.notes ? h("p", { class: "venue-notes" }, x.v.notes) : null,
+          x.fit.problems.length ? h("div", { class: "error", style: { fontSize: "14px" } }, x.fit.problems.join(" · ")) : null,
+          prev.length ? h("div", { class: "faint", style: { fontSize: "14px" } }, prev.map((s) => `Already sent ${prettyDate(s.sentAt)} — ${STATUS_LABEL[s.status].toLowerCase()}`).join("; ")) : null);
+      };
+      const fsw = (key, label) => h("label", { class: "switch small" }, h("input", { type: "checkbox", checked: filters[key], onchange: (e) => { filters[key] = e.target.checked; drawMatch(); } }), h("span", { class: "knob" }), h("span", null, label));
+      const search = h("input", { class: "text", placeholder: "Search publications", value: filters.q, style: { maxWidth: "260px" }, oninput: debounce((e) => { filters.q = e.target.value; drawMatch(); setTimeout(() => { const s2 = area.querySelector("input[placeholder='Search publications']"); if (s2) { s2.focus(); s2.setSelectionRange(s2.value.length, s2.value.length); } }, 0); }, 300) });
+
+      fillEl(area, stepper(),
+        h("div", { class: "card", style: { margin: "10px 0 18px" } },
+          h("div", { class: "label" }, selected.length > 1 ? `${selected.length} poems` : TYPES[first.type].label),
+          h("h2", null, selected.map((p) => p.title).join(" · ")),
+          h("div", { class: "faint" }, isPoetry() ? `${plural(selected.length, "poem")}` : plural(words, "word"), first.genre ? ` · ${GENRE_LABEL[first.genre]}` : ""),
+          genreSel),
+        first.genre ? [
+          h("h2", { style: { fontSize: "20px", marginBottom: "6px" } }, "What's it about?"),
+          h("p", { class: "muted", style: { marginTop: "0", fontSize: "15.5px" } }, "Tag the themes it really engages with, and publications that look for them rise to the top."),
+          chips, aiBox,
+          h("h2", { style: { fontSize: "20px", margin: "28px 0 8px" } }, "Publications"),
+          h("div", { class: "row wrap", style: { gap: "16px", marginBottom: "14px" } }, search, fsw("fits", "Fits its limits"), fsw("pays", "Pays"), fsw("free", "No fee"), fsw("sim", "Simultaneous OK")),
+          matched.length ? [h("div", { class: "label", style: { margin: "6px 0 8px" } }, "Looking for what you wrote about"), h("div", { class: "stack" }, matched.map(vcard))] : null,
+          rest.length ? [h("div", { class: "label", style: { margin: "22px 0 8px" } }, matched.length ? "Also open to it" : "Open to it"), h("div", { class: "stack" }, rest.map(vcard))] : null,
+          !list.length ? h("p", { class: "muted" }, "Nothing matches those filters.") : null,
+          h("p", { class: "faint", style: { fontSize: "14px", marginTop: "22px" } }, "Reading periods, fees and limits change — always read a publication's current guidelines before sending. Don't see the one you want? ", link("/submit/venues", null, "Add it"), "."),
+        ] : h("p", { class: "muted" }, "Choose what kind of piece it is to see where it fits."));
+    }
+
+    function drawPackage() {
+      const v = chosen;
+      const first = selected[0];
+      const words = selected.reduce((a, p) => a + p.words, 0);
+      const c = d.contact;
+      const miss = contactMissing(c);
+      let blind = !!v.blind;
+      let font = "times";
+      let sim = v.simultaneous !== false;
+      const genreWord = isPoetry() ? (selected.length > 1 ? "poems" : "poem") : GENRE_WORD[first.genre] || "piece";
+      const letterFor = () => {
+        const vals = {
+          venue: v.name, genre: genreWord, title: isPoetry() && selected.length > 1 ? selected.map((p) => p.title).join("”, “") : first.title,
+          words: isPoetry() ? plural(selected.length, "poem") : `${fmt(words)} words`, bio: c.bio || "", name: c.byline || c.legalName || state.me.displayName,
+          email: c.email || "", simultaneous: sim ? "This is a simultaneous submission, and I'll let you know right away if it's accepted elsewhere. " : "",
+        };
+        return (c.coverLetter || d.defaultCoverLetter).replace(/\{(\w+)\}/g, (m, k) => (k in vals ? vals[k] : m)).replace(/\n{3,}/g, "\n\n").trim();
+      };
+      const letter = h("textarea", { class: "text letter", rows: 12, spellcheck: "true" });
+      letter.value = letterFor();
+      let letterEdited = false;
+      letter.addEventListener("input", () => { letterEdited = true; });
+      const refreshLetter = () => { if (!letterEdited) letter.value = letterFor(); };
+      const dlUrl = () => `/api/submit/package.docx?ids=${selected.map((p) => p.id).join(",")}&blind=${blind ? 1 : 0}&font=${font}`;
+      const dl = h("a", { class: "btn primary", href: dlUrl() }, "Download manuscript (.docx)");
+      const sentOn = h("input", { class: "text", type: "date", value: today(), max: today(), style: { maxWidth: "190px" } });
+      const subject = `Submission: ${GENRE_LABEL[first.genre] || "Writing"} — ${selected.map((p) => p.title).join(", ")}`;
+      const sendStep = v.method === "email" && v.email
+        ? h("div", null,
+          h("a", { class: "btn", href: `mailto:${encodeURIComponent(v.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(letter.value)}`, onclick: (e) => { e.currentTarget.href = `mailto:${encodeURIComponent(v.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(letter.value)}`; } }, `Write the email to ${v.email}`),
+          h("p", { class: "faint", style: { fontSize: "14px" } }, "Your email app opens with the subject and cover letter filled in. Attach the manuscript you downloaded — and check the guidelines in case they want it pasted into the email instead."))
+        : h("div", null,
+          v.url ? h("a", { class: "btn", href: v.url, target: "_blank", rel: "noopener noreferrer" }, v.method === "pitch" ? "Open their pitch guidelines ↗" : `Open ${v.name}'s submission page ↗`) : null,
+          h("p", { class: "faint", style: { fontSize: "14px" } },
+            v.method === "pitch" ? "This publication wants a short pitch first, not the finished piece. Use the cover letter as a starting point."
+              : v.method === "submittable" ? "Upload the manuscript on Submittable and paste the cover letter into the cover letter box."
+                : "Upload the manuscript and paste the cover letter where the form asks for it."));
+      const opt = (label, el) => h("label", { class: "switch small" }, el, h("span", { class: "knob" }), h("span", null, label));
+      fillEl(area, stepper(),
+        h("div", { class: "card", style: { margin: "10px 0 18px" } },
+          h("div", { class: "label" }, "Sending"),
+          h("h2", null, `${selected.map((p) => p.title).join(" · ")} → ${v.name}`),
+          venueBadges(v, venueFit(v, selected, themesOf())),
+          v.notes ? h("p", { class: "venue-notes" }, v.notes) : null,
+          v.url ? h("a", { href: v.url, target: "_blank", rel: "noopener noreferrer" }, "Read their current guidelines ↗") : null),
+        miss.length ? h("div", { class: "alert" }, `Your manuscript and letter are missing your ${miss.join(", ")}. `, link("/settings#submission-details", null, "Add them in Settings"), ", then come back.") : null,
+        h("div", { class: "pkg" },
+          h("div", { class: "pkg-step" }, h("span", { class: "num" }, "1"), h("div", null,
+            h("h3", null, "The manuscript"),
+            h("p", { class: "muted" }, isPoetry() ? "Your poems in standard submission format: contact details on page one, one poem per page, your name and page number at the top of each page."
+              : "Standard manuscript format, the way editors expect it: contact details and word count on page one, title and byline, double-spaced 12-point text, a running header with page numbers, # for scene breaks and END at the close."),
+            h("div", { class: "row wrap", style: { gap: "18px", margin: "8px 0 12px" } },
+              opt("Anonymous (blind) — no name on the manuscript", h("input", { type: "checkbox", checked: blind, onchange: (e) => { blind = e.target.checked; dl.href = dlUrl(); } })),
+              h("label", { class: "row", style: { gap: "8px" } }, h("span", { class: "muted" }, "Font"),
+                h("select", { class: "text small-select", onchange: (e) => { font = e.target.value; dl.href = dlUrl(); } }, h("option", { value: "times" }, "Times New Roman"), h("option", { value: "courier" }, "Courier New")))),
+            blind && !v.blind ? null : v.blind ? h("p", { class: "faint", style: { fontSize: "14px" } }, "This publication reads blind, so your name is left off.") : null,
+            dl)),
+          h("div", { class: "pkg-step" }, h("span", { class: "num" }, "2"), h("div", null,
+            h("h3", null, "The cover letter"),
+            h("p", { class: "muted" }, "Filled in from your template in Settings. Change anything you like here."),
+            opt("Say it's a simultaneous submission", h("input", { type: "checkbox", checked: sim, onchange: (e) => { sim = e.target.checked; refreshLetter(); } })),
+            letter,
+            h("div", { class: "row", style: { marginTop: "8px" } }, h("button", { class: "btn", onclick: async () => {
+              try { await navigator.clipboard.writeText(letter.value); toast("Cover letter copied."); } catch { letter.select(); document.execCommand("copy"); toast("Cover letter copied."); }
+            } }, "Copy cover letter")))),
+          h("div", { class: "pkg-step" }, h("span", { class: "num" }, "3"), h("div", null, h("h3", null, "Send it"), sendStep)),
+          h("div", { class: "pkg-step" }, h("span", { class: "num" }, "4"), h("div", null,
+            h("h3", null, "Track it"),
+            h("p", { class: "muted" }, "Once it's sent, add it to your tracker so you know what's out and where."),
+            h("div", { class: "row wrap" }, h("span", { class: "muted" }, "Sent on"), sentOn,
+              h("button", { class: "btn primary", onclick: async () => {
+                try {
+                  await api("POST", "/api/submissions", { venueId: v.id, projectIds: selected.map((p) => p.id), sentAt: sentOn.value });
+                  toast(`Logged: ${v.name}.`);
+                  go("/submit");
+                } catch (e) { toast(e.message, true); }
+              } }, "I've sent it — add to my tracker"))))));
+    }
+
+    shell(h("div", { class: "page" },
+      h("div", { class: "label" }, "Sending work out"),
+      h("h1", { style: { marginBottom: "16px" } }, "New submission"),
+      subNav("new"), area));
+    draw();
+  }
+
+  async function renderVenues() {
+    document.title = "Publications · 500words";
+    const [{ venues }, d] = await Promise.all([api("GET", "/api/venues"), api("GET", "/api/submit")]);
+    let q = "", genre = "", theme = "";
+    const listEl = h("div", { class: "stack" });
+    const drawList = () => {
+      let list = venues.slice();
+      if (genre) list = list.filter((v) => (v.genres || []).includes(genre));
+      if (theme) list = list.filter((v) => (v.themes || []).includes(theme));
+      if (q) { const t = q.toLowerCase(); list = list.filter((v) => (v.name + " " + (v.notes || "")).toLowerCase().includes(t)); }
+      list.sort((a, b) => (b.custom - a.custom) || a.name.localeCompare(b.name));
+      fillEl(listEl, h("div", { class: "faint", style: { fontSize: "14px" } }, plural(list.length, "publication")),
+        ...list.map((v) => h("div", { class: "venue" },
+          h("div", { class: "row", style: { justifyContent: "space-between", alignItems: "flex-start", gap: "12px" } },
+            h("h3", null, v.name, " ", v.url ? h("a", { href: v.url, target: "_blank", rel: "noopener noreferrer", class: "faint", style: { fontSize: "14px" } }, "guidelines ↗") : null),
+            v.custom ? h("div", { class: "row", style: { gap: "6px" } },
+              h("button", { class: "btn small", onclick: () => venueForm(v) }, "Edit"),
+              h("button", { class: "btn small danger", onclick: async () => { if (await confirmBox(`Remove ${v.name}?`, "It comes off your list of publications. Your tracker keeps its name.", "Remove", true)) { await api("DELETE", `/api/venues/${v.id}`); render(); } } }, "Remove")) : null),
+          (v.themes || []).length ? h("div", { class: "fit-hits" }, "Looks for: ", v.themes.map((t) => d.themes[t] ? d.themes[t].label : t).join(", "), v.general ? " (and open to anything)" : "") : null,
+          venueBadges(v, null),
+          v.notes ? h("p", { class: "venue-notes" }, v.notes) : null)));
+    };
+    async function venueForm(existing) {
+      const r = await modal((box, close) => {
+        const e = existing || {};
+        const name = h("input", { class: "text", value: e.name || "", autofocus: true, maxlength: 160 });
+        const url = h("input", { class: "text", value: e.url || "", placeholder: "https://…" });
+        const genres = new Set(e.genres || []);
+        const themes = new Set(e.themes || []);
+        const gBox = h("div", { class: "chips" });
+        const tBox = h("div", { class: "chips" });
+        const drawChips = () => {
+          gBox.replaceChildren(...Object.entries(GENRE_LABEL).map(([k, v]) => h("button", { type: "button", class: "chip" + (genres.has(k) ? " on" : ""), onclick: () => { genres.has(k) ? genres.delete(k) : genres.add(k); drawChips(); } }, v)));
+          tBox.replaceChildren(...Object.entries(d.themes).map(([k, t]) => h("button", { type: "button", class: "chip" + (themes.has(k) ? " on" : ""), onclick: () => { themes.has(k) ? themes.delete(k) : themes.add(k); drawChips(); } }, t.label)));
+        };
+        drawChips();
+        const firstLimit = e.maxWords ? Object.values(e.maxWords)[0] : "";
+        const maxWords = h("input", { class: "text", type: "number", min: 1, value: firstLimit || "", style: { maxWidth: "140px" } });
+        const maxPoems = h("input", { class: "text", type: "number", min: 1, value: e.maxPoems || "", style: { maxWidth: "100px" } });
+        const method = h("select", { class: "text" }, Object.entries(METHOD_LABEL).map(([k, v]) => h("option", { value: k, selected: (e.method || "form") === k ? true : null }, v)));
+        const email = h("input", { class: "text", type: "email", value: e.email || "" });
+        const pays = h("select", { class: "text" }, [["", "Not sure"], ["yes", "Yes"], ["token", "A little"], ["no", "No"]].map(([k, v]) => h("option", { value: k, selected: (e.pays || "") === k ? true : null }, v)));
+        const fee = h("select", { class: "text" }, [["", "Not sure"], ["free", "Free"], ["some", "Sometimes"], ["fee", "Charges a fee"]].map(([k, v]) => h("option", { value: k, selected: (e.fee || "") === k ? true : null }, v)));
+        const sim = h("select", { class: "text" }, [["", "Not sure"], ["yes", "Yes"], ["no", "No"]].map(([k, v]) => h("option", { value: k, selected: (e.simultaneous === true ? "yes" : e.simultaneous === false ? "no" : "") === k ? true : null }, v)));
+        const blind = h("input", { type: "checkbox", checked: !!e.blind });
+        const period = h("input", { class: "text", value: e.period || "", placeholder: "e.g. Year-round, or Sept – May" });
+        const notes = h("textarea", { class: "text", rows: 3, maxlength: 600 }); notes.value = e.notes || "";
+        const err = h("div", { class: "error" });
+        const grid = (...k) => h("div", { class: "form-grid" }, ...k);
+        const f = (label, el) => h("label", { class: "field" }, h("span", null, label), el);
+        box.style.maxWidth = "640px";
+        box.append(h("form", { class: "stack", onsubmit: async (ev) => {
+          ev.preventDefault(); err.textContent = "";
+          const payload = { name: name.value, url: url.value, genres: [...genres], themes: [...themes], maxWords: maxWords.value, maxPoems: maxPoems.value,
+            method: method.value, email: email.value, pays: pays.value, fee: fee.value, simultaneous: sim.value === "" ? undefined : sim.value === "yes", blind: blind.checked, period: period.value, notes: notes.value };
+          try { const res = existing ? await api("PUT", `/api/venues/${existing.id}`, payload) : await api("POST", "/api/venues", payload); close(res.venue); } catch (ex) { err.textContent = ex.message; }
+        } },
+          h("h2", null, existing ? `Edit ${existing.name}` : "Add a publication"),
+          h("p", { class: "muted", style: { marginTop: "-6px", fontSize: "15px" } }, "Only you see publications you add."),
+          f("Name", name), f("Guidelines or submission page", url),
+          h("div", { class: "field" }, h("span", null, "Takes"), gBox),
+          h("div", { class: "field" }, h("span", null, "Looks especially for (optional)"), tBox),
+          grid(f("Word limit", maxWords), f("Most poems", maxPoems), f("How to submit", method)),
+          f("Submission email (if by email)", email),
+          grid(f("Pays?", pays), f("Fee?", fee), f("Simultaneous?", sim)),
+          f("Reading period", period),
+          h("label", { class: "switch small" }, blind, h("span", { class: "knob" }), h("span", null, "Reads blind (no name on the manuscript)")),
+          f("Notes", notes), err,
+          h("div", { class: "actions" }, h("button", { type: "button", class: "btn ghost", onclick: () => close(null) }, "Cancel"), h("button", { class: "btn primary" }, existing ? "Save" : "Add it"))));
+      });
+      if (r) { toast(existing ? "Saved." : "Added."); render(); }
+    }
+    const search = h("input", { class: "text", placeholder: "Search", style: { maxWidth: "240px" }, oninput: (e) => { q = e.target.value; drawList(); } });
+    const gSel = h("select", { class: "text small-select", onchange: (e) => { genre = e.target.value; drawList(); } }, h("option", { value: "" }, "Any kind"), Object.entries(GENRE_LABEL).map(([k, v]) => h("option", { value: k }, v)));
+    const tSel = h("select", { class: "text small-select", onchange: (e) => { theme = e.target.value; drawList(); } }, h("option", { value: "" }, "Any theme"), Object.entries(d.themes).map(([k, t]) => h("option", { value: k }, t.label)));
+    drawList();
+    shell(h("div", { class: "page narrow" },
+      h("div", { class: "label" }, "Sending work out"),
+      h("h1", { style: { marginBottom: "16px" } }, "Publications"),
+      subNav("venues"),
+      h("p", { class: "muted", style: { marginTop: "0" } }, "A starter list of magazines and journals, researched in December 2026, plus any you add. Details change — always check a publication's current guidelines before you send."),
+      h("div", { class: "row wrap", style: { gap: "10px", margin: "14px 0 18px" } }, search, gSel, tSel, h("div", { class: "spacer" }), h("button", { class: "btn primary", onclick: () => venueForm(null) }, icon(ICONS.plus, 16), "Add a publication")),
+      listEl));
+  }
+
   // ---------- settings ----------
-  function renderSettings() {
+  async function renderSettings() {
     document.title = "Settings · 500words";
     const me = state.me;
+    const sub = await api("GET", "/api/submit");
+    const contact = sub.contact;
     const name = h("input", { class: "text", value: me.displayName, maxlength: 60 });
     const email = h("input", { class: "text", type: "email", value: me.email || "", autocomplete: "email", placeholder: "you@example.com" });
     let zones = [];
@@ -1814,6 +2293,36 @@
     };
     pub.addEventListener("change", saveProfile);
 
+    // Daily goal
+    const goalIn = h("input", { class: "text", type: "number", min: 100, max: 5000, step: 50, value: me.goal || 500, style: { maxWidth: "140px" } });
+    const goalErr = h("div", { class: "error" });
+    const saveGoal = async (v) => {
+      goalErr.textContent = "";
+      try {
+        const r = await api("PUT", "/api/me", { goal: Number(v ?? goalIn.value) });
+        state.me = r.user;
+        goalIn.value = r.user.goal;
+        updateMeter(state.todayWords);
+        toast(`Your daily goal is now ${fmt(r.user.goal)} words.`);
+      } catch (e) { goalErr.textContent = e.message; }
+    };
+    const presets = h("div", { class: "row wrap" }, [250, 500, 750, 1000, 1500, 2000].map((n) =>
+      h("button", { class: "btn small" + (n === (me.goal || 500) ? " primary" : ""), onclick: () => { goalIn.value = n; saveGoal(n); } }, fmt(n))));
+
+    // Submission details
+    const cf = {};
+    const cField = (key, label, attrs = {}, hint = null) => {
+      const el = attrs.rows ? h("textarea", { class: "text", rows: attrs.rows, ...attrs }) : h("input", { class: "text", ...attrs });
+      el.value = contact[key] || "";
+      cf[key] = el;
+      return h("label", { class: "field" }, h("span", null, label), el, hint ? h("div", { class: "hint" }, hint) : null);
+    };
+    const saveContact = async () => {
+      const payload = {};
+      for (const [k, el] of Object.entries(cf)) payload[k] = el.value;
+      try { await api("PUT", "/api/me/contact", payload); toast("Submission details saved."); } catch (e) { toast(e.message, true); }
+    };
+
     const cur = h("input", { class: "text", type: "password", autocomplete: "current-password" });
     const nxt = h("input", { class: "text", type: "password", autocomplete: "new-password" });
     const pwErr = h("div", { class: "error" });
@@ -1827,8 +2336,30 @@
         h("div", { class: "field" }, h("span", null, "Username"), h("div", null, "@" + me.username)),
         h("label", { class: "field" }, h("span", null, "Email"), email,
           h("div", { class: "hint" }, me.email ? "Used only if you need to reset your password." : "Add one so you can reset your password if you ever forget it.")),
-        h("label", { class: "field" }, h("span", null, "Time zone"), tzSel, h("div", { class: "hint" }, "Your day — and your 500 — resets at midnight here.")),
+        h("label", { class: "field" }, h("span", null, "Time zone"), tzSel, h("div", { class: "hint" }, "Your day — and your goal — resets at midnight here.")),
         h("button", { class: "btn primary", onclick: saveProfile }, "Save")),
+      h("div", { class: "card stack", style: { marginTop: "18px" } },
+        h("h2", null, "Daily goal"),
+        h("p", { class: "muted", style: { margin: "0", fontSize: "15.5px" } }, "500words starts you at 500 words a day. Set it higher or lower — anything from 100 to 5,000."),
+        presets,
+        h("form", { class: "row wrap", onsubmit: (e) => { e.preventDefault(); saveGoal(); } }, goalIn, h("span", { class: "muted" }, "words a day"), h("button", { class: "btn primary" }, "Save goal")),
+        goalErr,
+        h("div", { class: "hint" }, "A new goal starts today. Past days keep the goal they had, so your streak and calendar stay honest.")),
+      h("div", { class: "card stack", style: { marginTop: "18px" }, id: "submission-details" },
+        h("h2", null, "Submission details"),
+        h("p", { class: "muted", style: { margin: "0", fontSize: "15.5px" } }, "Used on the first page of your submission manuscripts and in your cover letters. Only you see these."),
+        cField("legalName", "Legal name", { autocomplete: "name", maxlength: 120 }, "Goes in the contact block so editors can pay you."),
+        cField("byline", "Byline (pen name)", { maxlength: 120 }, "The name to print with your work. Leave empty to use your legal name."),
+        cField("address", "Mailing address", { rows: 3, maxlength: 400, autocomplete: "street-address" }),
+        cField("phone", "Phone", { type: "tel", maxlength: 40, autocomplete: "tel" }),
+        cField("email", "Email for editors", { type: "email", maxlength: 254, autocomplete: "email" }),
+        cField("website", "Website (optional)", { maxlength: 300 }),
+        cField("bio", "Short bio", { rows: 4, maxlength: 2000 }, "Third person, two or three sentences, e.g. where your work has appeared and where you live. Goes into your cover letters."),
+        cField("coverLetter", "Cover letter template", { rows: 12, maxlength: 5000, spellcheck: "true" },
+          "Fill-ins: {venue} {title} {genre} {words} {bio} {name} {email} {simultaneous}. You can still edit each letter before sending."),
+        h("div", { class: "row" },
+          h("button", { class: "btn primary", onclick: saveContact }, "Save submission details"),
+          h("button", { class: "btn ghost small", onclick: () => { cf.coverLetter.value = sub.defaultCoverLetter; } }, "Reset letter to the default"))),
       h("div", { class: "card stack", style: { marginTop: "18px" } },
         h("h2", null, "Who can see your stats"),
         h("label", { class: "switch" }, pub, h("span", { class: "knob" }), h("span", null, "Public stats")),
@@ -1843,7 +2374,7 @@
           try { await api("PUT", "/api/me/password", { current: cur.value, next: nxt.value }); cur.value = nxt.value = ""; toast("Password changed. Other devices were signed out."); } catch (e) { pwErr.textContent = e.message; }
         } }, "Change password")),
       h("div", { class: "pledge", style: { marginTop: "26px" } },
-        h("b", null, "No AI writes here. "), "500words has no AI features of any kind — no suggestions, no autocomplete, no rewriting. It also asks your browser to switch off its own writing suggestions inside the editor. Every word is yours."),
+        h("b", null, "No AI writes here. "), "500words never writes, suggests, completes or rewrites your words, and it asks your browser to switch off its own writing suggestions in the editor. The one optional exception: when you're submitting a finished piece, you can ask an AI to read it and suggest themes for finding publications. It only picks themes — it never touches your writing."),
       h("div", { class: "row wrap", style: { marginTop: "26px" } },
         h("button", { class: "btn", onclick: async () => { await api("POST", "/api/logout").catch(() => {}); state.me = null; history.replaceState(null, "", "/"); render(); } }, "Sign out"),
         h("button", { class: "btn danger", onclick: deleteAccount }, "Delete my account"))));

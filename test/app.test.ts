@@ -585,3 +585,187 @@ test("importing as a personal essay creates the notes page too", async () => {
   const nodes = (await c.get(`/api/projects/${made.id}`)).data.nodes;
   expect(nodes.map((n: any) => n.kind).sort()).toEqual(["overview", "page"]);
 });
+
+// ---------------------------------------------------------------------------
+// Adjustable goal
+test("daily goal can change; past days keep their own goal", async () => {
+  const c = await user("goal_setter");
+  const me = (await c.get("/api/me")).data.user;
+  expect(me.goal).toBe(500);
+  expect((await c.put("/api/me", { goal: 50 })).status).toBe(400);
+  expect((await c.put("/api/me", { goal: 9000 })).status).toBe(400);
+  // Yesterday: 600 words against the old 500 goal → met.
+  const p = (await c.post("/api/projects", { type: "freeform", title: "F" })).data.project;
+  const page = (await c.get(`/api/projects/${p.id}`)).data.nodes[0];
+  const today = dayIn("America/New_York");
+  const y = new Date(today + "T12:00:00Z"); y.setUTCDate(y.getUTCDate() - 1);
+  await sql`update nodes set body = ${words(600)}, words = 600 where id = ${page.id}`;
+  await sql`insert into node_days (user_id, node_id, day, baseline, current, pasted) values (${me.id}, ${page.id}, ${y.toISOString().slice(0, 10)}::date, 0, 600, 0)`;
+  const r = await c.put("/api/me", { goal: 750 });
+  expect(r.data.user.goal).toBe(750);
+  // Today: 700 new words — short of 750.
+  await c.put(`/api/nodes/${page.id}`, { body: words(1300) });
+  let s = (await c.get("/api/stats")).data;
+  expect(s.goal).toBe(750);
+  expect(s.todayWords).toBe(700);
+  expect(s.streak).toBe(1); // yesterday still counts; today not met yet
+  expect(s.history.find((h: any) => h.day === today).goal).toBe(750);
+  expect(s.history.find((h: any) => h.day !== today).goal).toBe(500);
+  await c.put(`/api/nodes/${page.id}`, { body: words(1400) });
+  s = (await c.get("/api/stats")).data;
+  expect(s.streak).toBe(2);
+  expect(s.daysMet).toBe(2);
+});
+
+// ---------------------------------------------------------------------------
+// Submissions
+const { seedVenues } = await import("../src/server");
+
+test("starter publications are seeded; writers add their own, privately", async () => {
+  await seedVenues();
+  await seedVenues(); // idempotent
+  const a = await user("venue_a");
+  const b = await user("venue_b");
+  const { venues } = (await a.get("/api/venues")).data;
+  expect(venues.length).toBeGreaterThan(70);
+  const jll = venues.find((v: any) => v.slug === "jewish-literary-journal");
+  expect(jll.themes).toContain("jewish");
+  expect(jll.email).toBe("editors@jewishliteraryjournal.com");
+  expect(venues.every((v: any) => /^https?:\/\//.test(v.url))).toBe(true);
+  expect(new Set(venues.map((v: any) => v.slug)).size).toBe(venues.length);
+
+  expect((await a.post("/api/venues", { name: "", genres: ["fiction"] })).status).toBe(400);
+  expect((await a.post("/api/venues", { name: "Tiny Mag", genres: [] })).status).toBe(400);
+  const made = await a.post("/api/venues", { name: "Tiny Mag", url: "tinymag.example", genres: ["fiction", "poetry", "bogus"], themes: ["jewish", "nope"], maxWords: 3000, method: "email", email: "ed@tinymag.example", pays: "yes", simultaneous: true });
+  expect(made.status).toBe(201);
+  expect(made.data.venue).toMatchObject({ name: "Tiny Mag", url: "https://tinymag.example", genres: ["fiction", "poetry"], themes: ["jewish"], custom: true, maxWords: { fiction: 3000 } });
+  expect((await b.get("/api/venues")).data.venues.some((v: any) => v.name === "Tiny Mag")).toBe(false);
+  expect((await b.put(`/api/venues/${made.data.venue.id}`, { name: "Hijack", genres: ["fiction"] })).status).toBe(404);
+  expect((await b.del(`/api/venues/${made.data.venue.id}`)).status).toBe(404);
+  expect((await a.del(`/api/venues/${jll.id}`)).status).toBe(404); // built-ins can't be deleted
+  expect((await a.put(`/api/venues/${made.data.venue.id}`, { name: "Tiny Magazine", genres: ["fiction"] })).data.venue.name).toBe("Tiny Magazine");
+  expect((await a.del(`/api/venues/${made.data.venue.id}`)).status).toBe(200);
+});
+
+test("submission details, tags, and the standard-format manuscript", async () => {
+  const c = await user("submitter");
+  expect((await c.put("/api/me/contact", { email: "nope" })).status).toBe(400);
+  const saved = await c.put("/api/me/contact", { legalName: "Eli Feldman", byline: "E. F. Writer", address: "1 Elm St\nTeaneck, NJ 07666", phone: "201-555-0100", email: "eli@example.com", bio: "E. F. Writer lives in New Jersey." });
+  expect(saved.data.contact.legalName).toBe("Eli Feldman");
+  expect(saved.data.contact.coverLetter).toContain("{venue}");
+
+  const p = (await c.post("/api/projects", { type: "short_story", title: "The Lamp at Night" })).data.project;
+  let { nodes } = (await c.get(`/api/projects/${p.id}`)).data;
+  const s1 = nodes.find((n: any) => n.kind === "scene");
+  await c.put(`/api/nodes/${s1.id}`, { body: "She was _not_ going back.\n\nThe boat was **gone**." });
+  const s2 = (await c.post(`/api/projects/${p.id}/nodes`, { kind: "scene" })).data.node;
+  await c.put(`/api/nodes/${s2.id}`, { body: "Night came." });
+  expect((await c.put(`/api/projects/${p.id}/submit-meta`, { tags: ["jewish", "family", "bogus"] })).data.tags).toEqual(["jewish", "family"]);
+  const sub = (await c.get("/api/submit")).data;
+  const piece = sub.pieces.find((x: any) => x.id === p.id);
+  expect(piece).toMatchObject({ genre: "fiction", words: 11, tags: ["jewish", "family"] });
+
+  let html = await docxText(c, `/api/submit/package.docx?ids=${p.id}`);
+  for (const t of ["Eli Feldman", "1 Elm St", "201-555-0100", "eli@example.com", "About 10 words", "The Lamp at Night", "by E. F. Writer", "<em>not</em>", "<strong>gone</strong>", "#", "END"]) expect(html).toContain(t);
+  html = await docxText(c, `/api/submit/package.docx?ids=${p.id}&blind=1`);
+  expect(html).not.toContain("Eli Feldman");
+  expect(html).not.toContain("E. F. Writer");
+  expect(html).toContain("The Lamp at Night");
+
+  // Poems go several to a packet; prose goes one at a time.
+  const poems = [];
+  for (const t of ["Shabbat Candles", "Tashlich"]) {
+    const pp = (await c.post("/api/projects", { type: "poem", title: t })).data.project;
+    const pg = (await c.get(`/api/projects/${pp.id}`)).data.nodes[0];
+    await c.put(`/api/nodes/${pg.id}`, { body: "a line\nanother line" });
+    poems.push(pp.id);
+  }
+  html = await docxText(c, `/api/submit/package.docx?ids=${poems.join(",")}`);
+  expect(html).toContain("2 poems");
+  expect(html).toContain("Shabbat Candles");
+  expect(html).toContain("Tashlich");
+  const res = await handle(new Request(`http://localhost/api/submit/package.docx?ids=${p.id},${poems[0]}`, { headers: { cookie: c.cookie } }), null);
+  expect(res.status).toBe(400);
+  // Someone else can't package your work.
+  const other = await user("not_submitter");
+  const r2 = await handle(new Request(`http://localhost/api/submit/package.docx?ids=${p.id}`, { headers: { cookie: other.cookie } }), null);
+  expect(r2.status).toBe(404);
+});
+
+test("AI theme suggestions: off without a key; only fixed themes; only the chosen piece is sent", async () => {
+  const c = await user("ai_user");
+  const p = (await c.post("/api/projects", { type: "personal_essay", title: "Kaddish for My Father" })).data.project;
+  const page = (await c.get(`/api/projects/${p.id}`)).data.nodes.find((n: any) => n.kind === "page");
+  await c.put(`/api/nodes/${page.id}`, { body: "Every morning that year I said kaddish at the shul on Queen Anne Road." });
+  const secret = (await c.post("/api/projects", { type: "freeform", title: "Private" })).data.project;
+  const sp = (await c.get(`/api/projects/${secret.id}`)).data.nodes[0];
+  await c.put(`/api/nodes/${sp.id}`, { body: "TOP SECRET DIARY" });
+
+  delete process.env.ANTHROPIC_API_KEY;
+  expect((await c.post(`/api/projects/${p.id}/analyze`)).status).toBe(503);
+  expect((await c.get("/api/submit")).data.aiEnabled).toBe(false);
+
+  process.env.ANTHROPIC_API_KEY = "test-key";
+  const sent: any[] = [];
+  const real = deps.fetch;
+  deps.fetch = (async (url: any, init: any) => {
+    sent.push({ url: String(url), headers: init.headers, body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({ content: [{ type: "text", text: 'Here you go: {"themes":[{"key":"jewish","why":"Mourning rituals at a synagogue."},{"key":"grief","why":"A year of mourning a father."},{"key":"vampires","why":"x"},{"key":"jewish","why":"dup"}]}' }] }), { status: 200 });
+  }) as any;
+  try {
+    const r = await c.post(`/api/projects/${p.id}/analyze`);
+    expect(r.status).toBe(200);
+    expect(r.data.themes.map((t: any) => t.key)).toEqual(["jewish", "grief"]);
+    expect(sent.length).toBe(1);
+    expect(sent[0].url).toBe("https://api.anthropic.com/v1/messages");
+    expect(sent[0].headers["x-api-key"]).toBe("test-key");
+    const prompt = JSON.stringify(sent[0].body);
+    expect(prompt).toContain("Queen Anne Road");
+    expect(prompt).not.toContain("TOP SECRET");
+    expect(sent[0].body.system).toContain("Never rewrite");
+    // Saved on the piece, and nothing about the writing changed.
+    const piece = (await c.get("/api/submit")).data.pieces.find((x: any) => x.id === p.id);
+    expect(piece.aiThemes.themes.length).toBe(2);
+    expect((await c.get(`/api/nodes/${page.id}`)).data.node.body).toBe("Every morning that year I said kaddish at the shul on Queen Anne Road.");
+    // Someone else can't spend your AI reads or read your piece.
+    const other = await user("ai_other");
+    expect((await other.post(`/api/projects/${p.id}/analyze`)).status).toBe(404);
+    // Daily limit.
+    const me = (await c.get("/api/me")).data.user;
+    await sql`update ai_usage set calls = 999 where user_id = ${me.id}`;
+    expect((await c.post(`/api/projects/${p.id}/analyze`)).status).toBe(429);
+  } finally {
+    deps.fetch = real;
+    delete process.env.ANTHROPIC_API_KEY;
+  }
+});
+
+test("submission tracker", async () => {
+  await seedVenues();
+  const c = await user("tracker");
+  const p = (await c.post("/api/projects", { type: "short_story", title: "Out There" })).data.project;
+  const scene = (await c.get(`/api/projects/${p.id}`)).data.nodes.find((n: any) => n.kind === "scene");
+  await c.put(`/api/nodes/${scene.id}`, { body: words(40) });
+  const { venues } = (await c.get("/api/venues")).data;
+  const sun = venues.find((v: any) => v.slug === "the-sun");
+  const jlj = venues.find((v: any) => v.slug === "jewish-literary-journal");
+  expect((await c.post("/api/submissions", { venueId: sun.id, projectIds: [] })).status).toBe(400);
+  const a = (await c.post("/api/submissions", { venueId: sun.id, projectIds: [p.id], sentAt: "2026-12-01" })).data.submission;
+  const b = (await c.post("/api/submissions", { venueId: jlj.id, projectIds: [p.id] })).data.submission;
+  expect(a).toMatchObject({ venueName: "The Sun", title: "Out There", words: 40, status: "sent", sentAt: "2026-12-01", respondedAt: null });
+  expect(b.sentAt).toBe(dayIn("America/New_York"));
+  const acc = (await c.put(`/api/submissions/${a.id}`, { status: "accepted" })).data.submission;
+  expect(acc.status).toBe("accepted");
+  expect(acc.respondedAt).toBe(dayIn("America/New_York"));
+  expect((await c.put(`/api/submissions/${a.id}`, { notes: "Yay!" })).data.submission.notes).toBe("Yay!");
+  const list = (await c.get("/api/submit")).data.submissions;
+  expect(list.length).toBe(2);
+  expect(list.every((x: any) => Array.isArray(x.projectIds) && x.projectIds[0] === p.id)).toBe(true);
+  // Another writer can't see or touch them, or log your pieces.
+  const o = await user("tracker_other");
+  expect((await o.get("/api/submit")).data.submissions.length).toBe(0);
+  expect((await o.put(`/api/submissions/${a.id}`, { status: "declined" })).status).toBe(404);
+  expect((await o.del(`/api/submissions/${a.id}`)).status).toBe(404);
+  expect((await o.post("/api/submissions", { venueId: sun.id, projectIds: [p.id] })).status).toBe(404);
+  expect((await c.del(`/api/submissions/${b.id}`)).status).toBe(200);
+});

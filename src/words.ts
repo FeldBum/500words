@@ -35,17 +35,20 @@ export function prevDay(day: string): string {
   return d.toISOString().slice(0, 10);
 }
 
-export function streaks(byDay: Map<string, number>, today: string, goal = DAILY_GOAL) {
+// goalFor(day) gives the goal that applied on a given day (goals can change;
+// past days keep the goal they had).
+export function streaks(byDay: Map<string, number>, today: string, goalFor: number | ((day: string) => number) = DAILY_GOAL) {
+  const g = typeof goalFor === "number" ? () => goalFor : goalFor;
+  const met = (d: string) => (byDay.get(d) ?? 0) >= g(d);
   // Current streak: today counts if met; if today isn't met yet the streak
   // from yesterday is still alive.
   let current = 0;
-  let d = (byDay.get(today) ?? 0) >= goal ? today : prevDay(today);
-  while ((byDay.get(d) ?? 0) >= goal) {
+  let d = met(today) ? today : prevDay(today);
+  while (met(d)) {
     current++;
     d = prevDay(d);
   }
-  // Longest streak over all history.
-  const metDays = [...byDay.entries()].filter(([, w]) => w >= goal).map(([k]) => k).sort();
+  const metDays = [...byDay.keys()].filter(met).sort();
   let longest = 0, run = 0, last = "";
   for (const day of metDays) {
     run = last && prevDay(day) === last ? run + 1 : 1;
@@ -53,4 +56,21 @@ export function streaks(byDay: Map<string, number>, today: string, goal = DAILY_
     last = day;
   }
   return { current, longest, daysMet: metDays.length };
+}
+
+export const MIN_GOAL = 100;
+export const MAX_GOAL = 5000;
+
+// Build a lookup from a user's goal history (rows of {day, goal}).
+export function goalLookup(rows: { day: string; goal: number }[], fallback = DAILY_GOAL) {
+  const sorted = rows.slice().sort((a, b) => (a.day < b.day ? -1 : 1));
+  return (day: string) => {
+    let g = fallback;
+    for (const r of sorted) {
+      if (r.day <= day) g = r.goal;
+      else break;
+    }
+    // Days before the first recorded change keep the original 500.
+    return g;
+  };
 }

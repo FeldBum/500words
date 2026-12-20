@@ -1,9 +1,14 @@
 import { sql, migrate } from "./db";
-import { countWords, dayIn, validTimezone, streaks, DAILY_GOAL } from "./words";
+import { countWords, dayIn, validTimezone, streaks, goalLookup, DAILY_GOAL, MIN_GOAL, MAX_GOAL } from "./words";
 import { TYPES, isType, containerTitle, type ProjectType } from "./types";
 import { join, normalize } from "node:path";
 import { mailer, resetEmail } from "./mail";
 import { buildDocx, safeFilename } from "./export-docx";
+import { buildSubmissionDocx, DEFAULT_COVER_LETTER } from "./package-docx";
+import { suggestThemes, aiEnabled, AiError, AI_DAILY_LIMIT } from "./ai-themes";
+import { THEMES, isTheme, GENRES } from "./themes";
+import { SEED_VENUES } from "./venues-seed";
+import { toPlain } from "./format";
 import { parseDocx, parseText, SCENE_BREAK, fetchGoogle, planImport, summarize, suggestType, validateBlocks, ImportError, type Plan } from "./importer";
 
 // Swappable in tests.
@@ -145,6 +150,7 @@ interface User {
   is_public: boolean;
   timezone: string;
   email: string | null;
+  goal: number;
 }
 
 async function currentUser(req: Request): Promise<User | null> {
@@ -152,7 +158,7 @@ async function currentUser(req: Request): Promise<User | null> {
   if (!token) return null;
   const h = await sha256(token);
   const rows = await sql`
-    select u.id, u.username, u.display_name, u.is_public, u.timezone, u.email
+    select u.id, u.username, u.display_name, u.is_public, u.timezone, u.email, u.goal
     from sessions s join users u on u.id = s.user_id
     where s.token = ${h} and s.expires_at > now()`;
   return (rows[0] as User) ?? null;
@@ -167,7 +173,7 @@ async function startSession(userId: number) {
 }
 
 function publicUser(u: User) {
-  return { id: u.id, username: u.username, displayName: u.display_name, isPublic: u.is_public, timezone: u.timezone, email: u.email ?? null };
+  return { id: u.id, username: u.username, displayName: u.display_name, isPublic: u.is_public, timezone: u.timezone, email: u.email ?? null, goal: u.goal ?? DAILY_GOAL };
 }
 
 // ---------- word tracking ---------------------------------------------------
@@ -191,9 +197,11 @@ async function statsFor(user: { id: number; timezone: string }) {
     if (r.words > 0) byDay.set(r.day, r.words);
     total += r.words;
   }
-  const s = streaks(byDay, today);
+  const goals = await sql`select day::text as day, goal from goal_history where user_id = ${user.id} order by day`;
+  const goalFor = goalLookup(goals as any);
+  const s = streaks(byDay, today, goalFor);
   return {
-    goal: DAILY_GOAL,
+    goal: goalFor(today),
     today,
     todayWords: byDay.get(today) ?? 0,
     streak: s.current,
@@ -201,7 +209,9 @@ async function statsFor(user: { id: number; timezone: string }) {
     daysMet: s.daysMet,
     totalWords: total,
     daysWritten: byDay.size,
-    history: [...byDay.entries()].map(([day, words]) => ({ day, words })),
+    history: [...byDay.entries()].map(([day, words]) => ({ day, words, goal: goalFor(day) })),
+    // Goal changes, so charts can show each day against its own goal.
+    goals: goals.map((g: any) => ({ day: g.day, goal: g.goal })),
   };
 }
 
@@ -407,7 +417,7 @@ route("POST", "/api/signup", false, async ({ req, server }) => {
   if (exists.length) throw new HttpError(409, "That username is taken.");
   const hash = await Bun.password.hash(password);
   const r = await sql`insert into users (username, display_name, password_hash, timezone, email)
-                      values (${username}, ${displayName}, ${hash}, ${tz}, ${email}) returning id, username, display_name, is_public, timezone, email`;
+                      values (${username}, ${displayName}, ${hash}, ${tz}, ${email}) returning id, username, display_name, is_public, timezone, email, goal`;
   const cookie = await startSession(r[0].id);
   return json({ user: publicUser(r[0] as User) }, 201, { "set-cookie": cookie });
 });
@@ -448,8 +458,20 @@ route("PUT", "/api/me", true, async ({ req }, user) => {
   const isPublic = b.isPublic !== undefined ? !!b.isPublic : u.is_public;
   const tz = b.timezone !== undefined ? (validTimezone(b.timezone) ? b.timezone : u.timezone) : u.timezone;
   const email = b.email !== undefined ? cleanEmail(b.email) : u.email;
-  const r = await sql`update users set display_name = ${displayName}, is_public = ${isPublic}, timezone = ${tz}, email = ${email}
-                      where id = ${u.id} returning id, username, display_name, is_public, timezone, email`;
+  let goal = u.goal;
+  if (b.goal !== undefined) {
+    const g = Math.round(Number(b.goal));
+    if (!Number.isFinite(g) || g < MIN_GOAL || g > MAX_GOAL) throw bad(`Pick a daily goal between ${MIN_GOAL} and ${MAX_GOAL.toLocaleString("en-US")} words.`);
+    goal = g;
+    if (goal !== u.goal) {
+      // The new goal applies from today on; earlier days keep theirs.
+      const today = dayIn(tz);
+      await sql`insert into goal_history (user_id, day, goal) values (${u.id}, ${today}::date, ${goal})
+                on conflict (user_id, day) do update set goal = ${goal}`;
+    }
+  }
+  const r = await sql`update users set display_name = ${displayName}, is_public = ${isPublic}, timezone = ${tz}, email = ${email}, goal = ${goal}
+                      where id = ${u.id} returning id, username, display_name, is_public, timezone, email, goal`;
   return json({ user: publicUser(r[0] as User) });
 });
 
@@ -532,7 +554,7 @@ route("POST", "/api/password/reset", false, async ({ req, server }) => {
     await tx`delete from sessions where user_id = ${r.user_id}`;
   });
   const cookie = await startSession(r.user_id);
-  const u = await sql`select id, username, display_name, is_public, timezone, email from users where id = ${r.user_id}`;
+  const u = await sql`select id, username, display_name, is_public, timezone, email, goal from users where id = ${r.user_id}`;
   return json({ user: publicUser(u[0] as User) }, 200, { "set-cookie": cookie });
 });
 
@@ -901,6 +923,244 @@ route("POST", "/api/nodes/:id/move", true, async ({ req, params }, user) => {
   return json({ ok: true });
 });
 
+// ---- submissions
+
+const SUBMITTABLE_TYPES = ["short_story", "personal_essay", "article", "poem", "freeform"];
+const CONTACT_FIELDS = ["legalName", "byline", "address", "phone", "email", "website", "bio", "coverLetter"] as const;
+const CONTACT_LIMITS: Record<string, number> = { legalName: 120, byline: 120, address: 400, phone: 40, email: 254, website: 300, bio: 2000, coverLetter: 5000 };
+const METHODS = ["submittable", "email", "form", "pitch", "duosuma", "mail"];
+const STATUSES = ["sent", "accepted", "declined", "withdrawn", "no_response"];
+
+function defaultGenre(type: string, chosen: string | null) {
+  if (chosen && (GENRES as readonly string[]).includes(chosen)) return chosen;
+  return ({ short_story: "fiction", personal_essay: "nonfiction", article: "article", poem: "poetry" } as Record<string, string>)[type] ?? null;
+}
+
+export async function seedVenues() {
+  for (const v of SEED_VENUES) {
+    const { slug, ...data } = v;
+    await sql`insert into venues (slug, owner_id, data) values (${slug}, null, ${JSON.stringify(data)}::text::jsonb)
+              on conflict (slug) do update set data = excluded.data`;
+  }
+  const slugs = SEED_VENUES.map((v) => v.slug);
+  await sql`delete from venues where owner_id is null and slug <> all(${slugs})`;
+}
+
+function venueOut(v: any) {
+  const data = typeof v.data === "string" ? JSON.parse(v.data) : v.data;
+  return { id: v.id, slug: v.slug, custom: v.owner_id !== null, ...data };
+}
+
+function contactOf(u: { contact?: any; email?: string | null }) {
+  const c = (typeof u.contact === "string" ? JSON.parse(u.contact) : u.contact) || {};
+  return { ...c, email: c.email || u.email || "", coverLetter: c.coverLetter || DEFAULT_COVER_LETTER };
+}
+
+async function submittablePieces(userId: number) {
+  const rows = await sql`
+    select p.id, p.type, p.title, p.tags, p.ai_themes, p.submit_genre, p.updated_at,
+      coalesce(sum(n.words) filter (where n.kind in ('scene','page')), 0)::int as words
+    from projects p left join nodes n on n.project_id = p.id
+    where p.user_id = ${userId} and p.type in ${sql(SUBMITTABLE_TYPES)}
+    group by p.id order by p.updated_at desc`;
+  return rows.map((r: any) => ({
+    id: r.id, type: r.type, title: r.title, words: r.words, tags: r.tags || [],
+    aiThemes: r.ai_themes || null, genre: defaultGenre(r.type, r.submit_genre), updatedAt: r.updated_at,
+  }));
+}
+
+function intList(v: any): number[] {
+  if (v == null) return [];
+  if (typeof v === "string") return v.replace(/[{}]/g, "").split(",").filter(Boolean).map(Number);
+  return Array.from(v as ArrayLike<number>, Number);
+}
+
+function submissionOut(r: any) {
+  return {
+    id: r.id, venueId: r.venue_id, venueName: r.venue_name, venueUrl: r.venue_url, projectIds: intList(r.project_ids), title: r.title,
+    words: r.words, status: r.status, sentAt: r.sent_at instanceof Date ? r.sent_at.toISOString().slice(0, 10) : String(r.sent_at).slice(0, 10),
+    respondedAt: r.responded_at ? (r.responded_at instanceof Date ? r.responded_at.toISOString().slice(0, 10) : String(r.responded_at).slice(0, 10)) : null,
+    notes: r.notes,
+  };
+}
+
+route("GET", "/api/submit", true, async (_c, user) => {
+  const u = (await sql`select contact, email from users where id = ${user!.id}`)[0];
+  const subs = await sql`select * from submissions where user_id = ${user!.id} order by sent_at desc, id desc`;
+  return json({
+    contact: contactOf(u), defaultCoverLetter: DEFAULT_COVER_LETTER, aiEnabled: aiEnabled(), aiDailyLimit: AI_DAILY_LIMIT,
+    themes: THEMES, pieces: await submittablePieces(user!.id), submissions: subs.map(submissionOut),
+  });
+});
+
+route("PUT", "/api/me/contact", true, async ({ req }, user) => {
+  const b = await body(req);
+  const u = (await sql`select contact, email from users where id = ${user!.id}`)[0];
+  const cur = (typeof u.contact === "string" ? JSON.parse(u.contact) : u.contact) || {};
+  const next: Record<string, string> = { ...cur };
+  for (const f of CONTACT_FIELDS) if (b[f] !== undefined) next[f] = str(b[f], CONTACT_LIMITS[f], f).trim();
+  if (next.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(next.email)) throw bad("That email address doesn't look right.");
+  if (next.website && !/^https?:\/\//i.test(next.website)) next.website = "https://" + next.website;
+  await sql`update users set contact = ${JSON.stringify(next)}::text::jsonb where id = ${user!.id}`;
+  return json({ contact: contactOf({ contact: next, email: u.email }) });
+});
+
+route("PUT", "/api/projects/:id/submit-meta", true, async ({ req, params }, user) => {
+  const p = await ownProject(user!.id, id(params.id));
+  const b = await body(req);
+  const tags = b.tags !== undefined ? (Array.isArray(b.tags) ? [...new Set(b.tags.filter(isTheme))] : []) : p.tags;
+  const genre = b.genre !== undefined ? ((GENRES as readonly string[]).includes(b.genre) ? b.genre : null) : p.submit_genre;
+  await sql`update projects set tags = ${tags}, submit_genre = ${genre} where id = ${p.id}`;
+  return json({ tags, genre: defaultGenre(p.type, genre) });
+});
+
+route("POST", "/api/projects/:id/analyze", true, async ({ params }, user) => {
+  const p = await ownProject(user!.id, id(params.id));
+  if (!aiEnabled()) throw new HttpError(503, "AI suggestions aren't switched on for this site yet. You can still tag the piece yourself.");
+  const day = dayIn(user!.timezone);
+  const used = await sql`insert into ai_usage (user_id, day, calls) values (${user!.id}, ${day}::date, 1)
+                         on conflict (user_id, day) do update set calls = ai_usage.calls + 1 returning calls`;
+  if (used[0].calls > AI_DAILY_LIMIT) throw new HttpError(429, `That's the limit of ${AI_DAILY_LIMIT} AI reads for today. Tag it yourself, or try again tomorrow.`);
+  const parts = await manuscriptParts(p.id);
+  const text = parts.map((x: any) => toPlain(x.body)).join("\n\n").trim();
+  if (!text) throw bad("There's nothing written in this piece yet.");
+  let themes;
+  try {
+    themes = await suggestThemes(`${p.title}\n\n${text}`, deps.fetch as any);
+  } catch (e) {
+    if (e instanceof AiError) throw new HttpError(502, e.message);
+    throw e;
+  }
+  const saved = { themes, at: new Date().toISOString() };
+  await sql`update projects set ai_themes = ${JSON.stringify(saved)}::text::jsonb where id = ${p.id}`;
+  return json(saved);
+});
+
+route("GET", "/api/submit/package.docx", true, async ({ url }, user) => {
+  const ids = (url.searchParams.get("ids") || "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 12);
+  if (!ids.length) throw bad("Choose a piece.");
+  const pieces: { title: string; parts: { body: string }[]; words: number; genre: string | null }[] = [];
+  for (const pid of ids) {
+    const p = await ownProject(user!.id, pid);
+    if (!SUBMITTABLE_TYPES.includes(p.type)) throw bad("That kind of project isn't set up for submissions.");
+    const parts = await manuscriptParts(p.id);
+    pieces.push({ title: p.title, parts, words: parts.reduce((s: number, x: any) => s + x.words, 0), genre: defaultGenre(p.type, p.submit_genre) });
+  }
+  const poetry = pieces.every((x) => x.genre === "poetry");
+  if (!poetry && pieces.length > 1) throw bad("Send one story or essay at a time (poems can go several together).");
+  const u = (await sql`select contact, email from users where id = ${user!.id}`)[0];
+  const buf = await buildSubmissionDocx({
+    kind: poetry ? "poetry" : "prose", pieces, contact: contactOf(u),
+    blind: url.searchParams.get("blind") === "1", font: url.searchParams.get("font") === "courier" ? "courier" : "times",
+  });
+  const c = contactOf(u);
+  const who = url.searchParams.get("blind") === "1" ? "" : ((c.byline || c.legalName || "").split(/\s+/).pop() || "") + " - ";
+  const name = safeFilename(who + (pieces.length > 1 ? `${pieces.length} poems` : pieces[0].title));
+  return new Response(buf, {
+    headers: {
+      "content-type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "content-disposition": `attachment; filename="${name.replace(/[^\x20-\x7e]/g, "_")}.docx"; filename*=UTF-8''${encodeURIComponent(name)}.docx`,
+      "cache-control": "no-store",
+    },
+  });
+});
+
+route("GET", "/api/venues", true, async (_c, user) => {
+  const rows = await sql`select * from venues where owner_id is null or owner_id = ${user!.id} order by owner_id nulls last, id`;
+  return json({ venues: rows.map(venueOut) });
+});
+
+function venueData(b: any) {
+  const name = str(b.name, 160, "Name").trim();
+  if (!name) throw bad("Give the publication a name.");
+  let url = str(b.url, 500, "Link").trim();
+  if (url && !/^https?:\/\//i.test(url)) url = "https://" + url;
+  const genres = Array.isArray(b.genres) ? b.genres.filter((g: any) => (GENRES as readonly string[]).includes(g)) : [];
+  if (!genres.length) throw bad("Pick at least one kind of writing it takes.");
+  const themes = Array.isArray(b.themes) ? b.themes.filter(isTheme) : [];
+  const maxWords: Record<string, number> = {};
+  const mw = Number(b.maxWords);
+  if (Number.isFinite(mw) && mw > 0) for (const g of genres) if (g !== "poetry") maxWords[g] = Math.round(mw);
+  const maxPoems = Number(b.maxPoems);
+  const method = METHODS.includes(b.method) ? b.method : "form";
+  const email = str(b.email, 254, "Email").trim();
+  return {
+    name, url, genres, themes, maxWords, ...(Number.isFinite(maxPoems) && maxPoems > 0 ? { maxPoems: Math.round(maxPoems) } : {}),
+    method, ...(email ? { email } : {}),
+    ...(["yes", "token", "no"].includes(b.pays) ? { pays: b.pays } : {}),
+    ...(["free", "some", "fee"].includes(b.fee) ? { fee: b.fee } : {}),
+    ...(typeof b.simultaneous === "boolean" ? { simultaneous: b.simultaneous } : {}),
+    blind: !!b.blind, notes: str(b.notes, 600, "Notes").trim(), period: str(b.period, 120, "Reading period").trim(),
+  };
+}
+
+route("POST", "/api/venues", true, async ({ req }, user) => {
+  const data = venueData(await body(req));
+  const r = await sql`insert into venues (owner_id, data) values (${user!.id}, ${JSON.stringify(data)}::text::jsonb) returning *`;
+  return json({ venue: venueOut(r[0]) }, 201);
+});
+
+route("PUT", "/api/venues/:id", true, async ({ req, params }, user) => {
+  const data = venueData(await body(req));
+  const r = await sql`update venues set data = ${JSON.stringify(data)}::text::jsonb where id = ${id(params.id)} and owner_id = ${user!.id} returning *`;
+  if (!r.length) throw notFound();
+  return json({ venue: venueOut(r[0]) });
+});
+
+route("DELETE", "/api/venues/:id", true, async ({ params }, user) => {
+  const r = await sql`delete from venues where id = ${id(params.id)} and owner_id = ${user!.id} returning id`;
+  if (!r.length) throw notFound();
+  return json({ ok: true });
+});
+
+route("POST", "/api/submissions", true, async ({ req }, user) => {
+  const b = await body(req);
+  const ids = (Array.isArray(b.projectIds) ? b.projectIds : []).map(Number).filter((n: number) => Number.isInteger(n) && n > 0).slice(0, 12);
+  if (!ids.length) throw bad("Choose what you sent.");
+  const titles: string[] = [];
+  let words = 0;
+  for (const pid of ids) {
+    const p = await ownProject(user!.id, pid);
+    titles.push(p.title);
+    const w = await sql`select coalesce(sum(words), 0)::int as w from nodes where project_id = ${p.id} and kind in ('scene','page')`;
+    words += w[0].w;
+  }
+  let venueId: number | null = null, venueName = str(b.venueName, 160, "Publication").trim(), venueUrl = str(b.venueUrl, 500, "Link").trim();
+  if (b.venueId) {
+    const v = await sql`select * from venues where id = ${Number(b.venueId) || 0} and (owner_id is null or owner_id = ${user!.id})`;
+    if (!v.length) throw bad("Unknown publication.");
+    const d = venueOut(v[0]);
+    venueId = d.id; venueName = d.name; venueUrl = d.url || "";
+  }
+  if (!venueName) throw bad("Which publication did you send it to?");
+  const sentAt = /^\d{4}-\d{2}-\d{2}$/.test(b.sentAt || "") ? b.sentAt : dayIn(user!.timezone);
+  const r = await sql`insert into submissions (user_id, venue_id, venue_name, venue_url, project_ids, title, words, sent_at, notes)
+                      values (${user!.id}, ${venueId}, ${venueName}, ${venueUrl}, ${ids}, ${titles.join(" · ")}, ${words}, ${sentAt}::date, ${str(b.notes, 2000, "Notes")})
+                      returning *`;
+  return json({ submission: submissionOut(r[0]) }, 201);
+});
+
+route("PUT", "/api/submissions/:id", true, async ({ req, params }, user) => {
+  const b = await body(req);
+  const cur = await sql`select * from submissions where id = ${id(params.id)} and user_id = ${user!.id}`;
+  if (!cur.length) throw notFound();
+  const status = b.status !== undefined ? (STATUSES.includes(b.status) ? b.status : cur[0].status) : cur[0].status;
+  let responded = cur[0].responded_at;
+  if (b.status !== undefined && status !== cur[0].status) responded = status === "sent" ? null : dayIn(user!.timezone);
+  if (b.respondedAt !== undefined) responded = /^\d{4}-\d{2}-\d{2}$/.test(b.respondedAt || "") ? b.respondedAt : null;
+  const notes = b.notes !== undefined ? str(b.notes, 2000, "Notes") : cur[0].notes;
+  const sentAt = /^\d{4}-\d{2}-\d{2}$/.test(b.sentAt || "") ? b.sentAt : cur[0].sent_at;
+  const r = await sql`update submissions set status = ${status}, responded_at = ${responded}, notes = ${notes}, sent_at = ${sentAt}
+                      where id = ${cur[0].id} returning *`;
+  return json({ submission: submissionOut(r[0]) });
+});
+
+route("DELETE", "/api/submissions/:id", true, async ({ params }, user) => {
+  const r = await sql`delete from submissions where id = ${id(params.id)} and user_id = ${user!.id} returning id`;
+  if (!r.length) throw notFound();
+  return json({ ok: true });
+});
+
 // ---- stats & friends
 
 route("GET", "/api/stats", true, async (_c, user) => json(await statsFor(user!)));
@@ -1017,6 +1277,7 @@ export async function handle(req: Request, server: any): Promise<Response> {
 
 if (import.meta.main) {
   await migrate();
+  await seedVenues();
   // Tidy expired sessions once an hour.
   setInterval(() => sql`delete from sessions where expires_at < now()`.catch(() => {}), 3600_000);
   Bun.serve({
