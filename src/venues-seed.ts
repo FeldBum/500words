@@ -21,7 +21,9 @@ export interface SeedVenue {
   method: string;
   email?: string;
   pays?: string;
-  fee?: string;
+  fee?: string;           // "free" | "some" (some routes/periods) | "fee"
+  feeAmount?: number;     // usual online fee in US dollars
+  feeNote?: string;       // how to avoid it, waivers, etc.
   simultaneous?: boolean;
   blind?: boolean;
   period?: string;
@@ -60,7 +62,7 @@ export const SEED_VENUES: SeedVenue[] = [
     genres: ["nonfiction", "poetry", "article"], themes: ["jewish"], method: "email", pays: "yes",
     notes: "Essays and poetry by email (subject “Submission: Essay” or “Submission: Poetry”; include address and phone). Fiction only through the annual contest.", checked: true },
   { slug: "moment-karma-contest", name: "Moment–Karma Short Fiction Contest", url: "https://momentkarma.submittable.com/submit",
-    genres: ["fiction"], themes: ["jewish"], maxWords: { fiction: 5000 }, method: "submittable", pays: "yes", fee: "fee", period: "Opens Jan 1; deadline usually in the fall",
+    genres: ["fiction"], themes: ["jewish"], maxWords: { fiction: 5000 }, method: "submittable", feeAmount: 25, feeNote: "Contest entry fee.", pays: "yes", fee: "fee", period: "Opens Jan 1; deadline usually in the fall",
     notes: "Contest for unpublished stories with Jewish content. $25 entry; prize $1,000 and possible publication.", checked: true },
   { slug: "kveller", name: "Kveller", url: "https://www.kveller.com/article/contact-us/",
     genres: ["nonfiction"], themes: ["jewish", "family"], method: "email", email: "submissions@kveller.com", simultaneous: true,
@@ -74,7 +76,7 @@ export const SEED_VENUES: SeedVenue[] = [
 
   // ---- Faith
   { slug: "image", name: "Image", url: "https://imagejournal.org/submissions/",
-    genres: ["fiction", "nonfiction", "poetry"], themes: ["faith"], method: "submittable", pays: "yes",
+    genres: ["fiction", "nonfiction", "poetry"], themes: ["faith"], method: "submittable", fee: "fee", feeAmount: 3.5, pays: "yes",
     notes: "Art, faith and mystery — literature that grapples with religious faith from many traditions." },
   { slug: "ruminate", name: "Ruminate", url: "https://www.ruminatemagazine.com/pages/submit",
     genres: ["fiction", "nonfiction", "poetry"], themes: ["faith"], method: "submittable", pays: "yes",
@@ -82,49 +84,49 @@ export const SEED_VENUES: SeedVenue[] = [
 
   // ---- Major general literary
   { slug: "the-sun", general: true, name: "The Sun", url: "https://www.thesunmagazine.org/submissions",
-    genres: ["fiction", "nonfiction", "poetry"], maxWords: { fiction: 7000, nonfiction: 7000 }, method: "submittable", pays: "yes", fee: "free", simultaneous: true,
-    notes: "Ad-free magazine known for personal essays, short stories and poetry about everyday life. Pays well; free to submit." },
+    genres: ["fiction", "nonfiction", "poetry"], maxWords: { fiction: 7000, nonfiction: 7000 }, method: "submittable", feeAmount: 2.5, feeNote: "Online; free by mail. Readers Write is free.", pays: "yes", fee: "some", simultaneous: true,
+    notes: "Ad-free magazine known for personal essays, short stories and poetry about everyday life. Pays well." },
   { slug: "paris-review", name: "The Paris Review", url: "https://www.theparisreview.org/submissions",
     genres: ["fiction", "poetry"], maxPoems: 6, method: "submittable", pays: "yes", fee: "free",
     notes: "Fiction and poetry; opens for submissions on a schedule posted on the guidelines page." },
   { slug: "ploughshares", name: "Ploughshares", url: "https://pshares.org/submit",
-    genres: ["fiction", "nonfiction", "poetry"], method: "submittable", pays: "yes", fee: "some",
+    genres: ["fiction", "nonfiction", "poetry"], method: "submittable", feeAmount: 3.75, feeNote: "Online; free by mail and for subscribers.", pays: "yes", fee: "some",
     notes: "Major literary journal with a seasonal reading period; small fee online, free by mail." },
   { slug: "one-story", name: "One Story", url: "https://one-story.com/submit/",
     genres: ["fiction"], minWords: 3000, maxWords: { fiction: 8000 }, method: "submittable", pays: "yes",
     notes: "Publishes one short story at a time, 3,000–8,000 words. Opens in windows." },
   { slug: "agni", name: "AGNI", url: "https://agnionline.bu.edu/submit/",
-    genres: ["fiction", "nonfiction", "poetry"], method: "submittable", pays: "yes", period: "Usually Sept – May",
+    genres: ["fiction", "nonfiction", "poetry"], method: "submittable", fee: "some", feeAmount: 3, feeNote: "Online; free by mail.", pays: "yes", period: "Usually Sept – May",
     notes: "Boston University's journal; prose and poetry, print and online." },
   { slug: "kenyon-review", name: "The Kenyon Review", url: "https://kenyonreview.org/submit/",
-    genres: ["fiction", "nonfiction", "poetry"], method: "submittable", pays: "yes",
+    genres: ["fiction", "nonfiction", "poetry"], method: "submittable", fee: "free", pays: "yes",
     notes: "Reading periods by genre; check the calendar on the guidelines page." },
   { slug: "threepenny", name: "The Threepenny Review", url: "https://www.threepennyreview.com/submissions.html",
     genres: ["fiction", "nonfiction", "poetry"], method: "submittable", pays: "yes",
     notes: "Stories, memoir, essays and poems; seasonal reading period." },
   { slug: "nereview", name: "New England Review", url: "https://www.nereview.com/submissions/",
-    genres: ["fiction", "nonfiction", "poetry"], method: "submittable", pays: "yes", fee: "some",
+    genres: ["fiction", "nonfiction", "poetry"], method: "submittable", feeNote: "Small fee online.", pays: "yes", fee: "some",
     notes: "Middlebury College's quarterly; fiction, nonfiction, poetry and translation." },
   { slug: "missouri-review", name: "The Missouri Review", url: "https://www.missourireview.com/submit/",
-    genres: ["fiction", "nonfiction", "poetry"], method: "submittable", pays: "yes",
+    genres: ["fiction", "nonfiction", "poetry"], method: "submittable", fee: "some", feeAmount: 4, feeNote: "Online; free by mail.", pays: "yes",
     notes: "Long-running quarterly that champions new writers." },
   { slug: "alaska-quarterly", name: "Alaska Quarterly Review", url: "https://aqreview.org/submissions/",
-    genres: ["fiction", "nonfiction", "poetry"], method: "submittable",
+    genres: ["fiction", "nonfiction", "poetry"], method: "submittable", fee: "fee", feeAmount: 3,
     notes: "Traditional and experimental prose and poetry; reading period in the fall and winter." },
   { slug: "prairie-schooner", name: "Prairie Schooner", url: "https://prairieschooner.unl.edu/submit",
     genres: ["fiction", "nonfiction", "poetry"], method: "submittable", pays: "yes",
     notes: "University of Nebraska's journal since 1926." },
   { slug: "colorado-review", name: "Colorado Review", url: "https://coloradoreview.colostate.edu/submissions/",
-    genres: ["fiction", "nonfiction", "poetry"], method: "submittable", pays: "yes",
+    genres: ["fiction", "nonfiction", "poetry"], method: "submittable", fee: "fee", feeAmount: 3, pays: "yes",
     notes: "Reading periods vary by genre." },
   { slug: "copper-nickel", name: "Copper Nickel", url: "https://copper-nickel.org/submit/",
-    genres: ["fiction", "nonfiction", "poetry"], method: "submittable", pays: "yes",
+    genres: ["fiction", "nonfiction", "poetry"], method: "submittable", fee: "fee", feeAmount: 3, pays: "yes",
     notes: "University of Colorado Denver's journal; pays contributors." },
   { slug: "zyzzyva", name: "ZYZZYVA", url: "https://www.zyzzyva.org/submissions/",
     genres: ["fiction", "nonfiction", "poetry"], method: "submittable", pays: "yes",
     notes: "San Francisco journal; open periods posted on the guidelines page." },
   { slug: "narrative", name: "Narrative Magazine", url: "https://narrativemagazine.com/SUBMISSION",
-    genres: ["fiction", "nonfiction", "poetry"], maxWords: { fiction: 10000, nonfiction: 10000 }, maxPoems: 5, method: "form", pays: "yes", fee: "fee",
+    genres: ["fiction", "nonfiction", "poetry"], maxWords: { fiction: 10000, nonfiction: 10000 }, maxPoems: 5, method: "form", feeAmount: 26, feeNote: "Free during the first two weeks of April.", pays: "yes", fee: "fee",
     notes: "General submissions up to 10,000 words or five poems, eligible for the Narrative Prize. Charges a reading fee.", checked: true },
   { slug: "guernica", general: true, name: "Guernica", url: "https://www.guernicamag.com/submissions/",
     genres: ["fiction", "nonfiction", "poetry"], themes: ["politics"], method: "submittable",
@@ -142,10 +144,10 @@ export const SEED_VENUES: SeedVenue[] = [
     genres: ["fiction", "nonfiction"], method: "submittable", pays: "yes",
     notes: "Fiction and essays chosen by regional editors." },
   { slug: "split-lip", name: "Split Lip Magazine", url: "https://splitlipthemag.com/submit",
-    genres: ["fiction", "flash", "nonfiction", "poetry"], method: "submittable", pays: "yes",
+    genres: ["fiction", "flash", "nonfiction", "poetry"], method: "submittable", fee: "some", feeAmount: 3, feeNote: "Some periods; up to $5. Free for Black writers.", pays: "yes",
     notes: "Pop-culture-loving online magazine; strong on flash and essays." },
   { slug: "black-warrior", name: "Black Warrior Review", url: "https://bwr.ua.edu/submit/",
-    genres: ["fiction", "nonfiction", "poetry"], method: "submittable", pays: "yes",
+    genres: ["fiction", "nonfiction", "poetry"], method: "submittable", fee: "fee", feeAmount: 5, feeNote: "Fee waivers on request.", pays: "yes",
     notes: "University of Alabama journal open to experimental work." },
   { slug: "passages-north", name: "Passages North", url: "https://passagesnorth.com/submit/",
     genres: ["fiction", "flash", "nonfiction", "poetry"], method: "submittable",
@@ -159,7 +161,7 @@ export const SEED_VENUES: SeedVenue[] = [
 
   // ---- Essays & creative nonfiction
   { slug: "brevity", name: "Brevity", url: "https://brevitymag.com/submissions/",
-    genres: ["nonfiction"], maxWords: { nonfiction: 750 }, method: "submittable", pays: "token", fee: "fee", simultaneous: true, period: "September – April",
+    genres: ["nonfiction"], maxWords: { nonfiction: 750 }, method: "submittable", feeAmount: 3, pays: "token", fee: "fee", simultaneous: true, period: "September – April",
     notes: "Flash nonfiction of 750 words or fewer. $3 fee; $45 honorarium. Rejects AI-generated work.", checked: true },
   { slug: "modern-love", name: "Modern Love (The New York Times)", url: "https://www.nytimes.com/column/modern-love",
     genres: ["nonfiction"], themes: ["love", "family"], maxWords: { nonfiction: 1700 }, method: "email", email: "modernlove@nytimes.com", pays: "yes", fee: "free",
@@ -171,7 +173,7 @@ export const SEED_VENUES: SeedVenue[] = [
     genres: ["nonfiction"], method: "submittable",
     notes: "Online magazine of memorable creative nonfiction: memoir excerpts, personal essays, flash." },
   { slug: "river-teeth", name: "River Teeth", url: "https://www.riverteethjournal.com/submit",
-    genres: ["nonfiction"], method: "submittable", pays: "yes",
+    genres: ["nonfiction"], method: "submittable", fee: "fee", feeAmount: 3, pays: "yes",
     notes: "Journal of narrative nonfiction; also runs the short Beautiful Things column." },
   { slug: "chicken-soup", general: true, name: "Chicken Soup for the Soul", url: "https://www.chickensoup.com/story-submissions/possible-book-topics",
     genres: ["nonfiction", "poetry"], themes: ["family", "faith"], maxWords: { nonfiction: 1200 }, method: "form", pays: "yes", fee: "free",
@@ -193,7 +195,7 @@ export const SEED_VENUES: SeedVenue[] = [
 
   // ---- Flash fiction
   { slug: "smokelong", name: "SmokeLong Quarterly", url: "https://www.smokelong.com/submission-guidelines/",
-    genres: ["flash"], maxWords: { flash: 1000, fiction: 1000 }, method: "submittable", pays: "yes",
+    genres: ["flash"], maxWords: { flash: 1000, fiction: 1000 }, method: "submittable", fee: "some", feeNote: "Free window early each quarter; small fee after.", pays: "yes",
     notes: "The flash fiction magazine — pieces up to 1,000 words." },
   { slug: "flash-fiction-online", name: "Flash Fiction Online", url: "https://www.flashfictiononline.com/submit/",
     genres: ["flash"], minWords: 500, maxWords: { flash: 1000, fiction: 1000 }, method: "submittable", pays: "yes",
@@ -202,7 +204,7 @@ export const SEED_VENUES: SeedVenue[] = [
     genres: ["flash", "nonfiction"], maxWords: { flash: 100, fiction: 100, nonfiction: 100 }, method: "submittable",
     notes: "Exactly 100 words — fiction or nonfiction." },
   { slug: "fractured-lit", name: "Fractured Lit", url: "https://fracturedlit.com/submit/",
-    genres: ["flash"], maxWords: { flash: 1000, fiction: 1000 }, method: "submittable", pays: "yes", fee: "some",
+    genres: ["flash"], maxWords: { flash: 1000, fiction: 1000 }, method: "submittable", feeNote: "Contests charge fees.", pays: "yes", fee: "some",
     notes: "Flash fiction magazine with frequent contests (contests charge fees)." },
 
   // ---- Poetry
@@ -213,7 +215,7 @@ export const SEED_VENUES: SeedVenue[] = [
     genres: ["poetry"], maxPoems: 4, method: "form", pays: "yes", fee: "free", simultaneous: true,
     notes: "Accessible, lively poetry; free to submit and pays. Also runs themed issues." },
   { slug: "32-poems", name: "32 Poems", url: "https://32poems.com/submit/",
-    genres: ["poetry"], method: "submittable", pays: "yes",
+    genres: ["poetry"], method: "submittable", fee: "some", feeAmount: 3, feeNote: "Online; free by mail and for subscribers.", pays: "yes",
     notes: "Short poems — each issue fits on 32 pages." },
 
   // ---- Speculative, horror, mystery
@@ -276,12 +278,12 @@ export const SEED_VENUES: SeedVenue[] = [
     genres: ["fiction", "nonfiction", "poetry"], themes: ["nature", "place"], method: "submittable",
     notes: "Online journal of the built and natural environments." },
   { slug: "ecotone", name: "Ecotone", url: "https://ecotonemagazine.org/submit/",
-    genres: ["fiction", "nonfiction", "poetry"], themes: ["nature", "place"], method: "submittable", pays: "yes",
+    genres: ["fiction", "nonfiction", "poetry"], themes: ["nature", "place"], method: "submittable", fee: "some", feeAmount: 3, feeNote: "General window; free windows and free for subscribers.", pays: "yes",
     notes: "Reimagining place — UNC Wilmington's journal." },
 
   // ---- Health, disability, identity
   { slug: "bellevue-literary-review", name: "Bellevue Literary Review", url: "https://blreview.org/submit/",
-    genres: ["fiction", "nonfiction", "poetry"], themes: ["health", "disability", "grief"], method: "submittable", pays: "yes",
+    genres: ["fiction", "nonfiction", "poetry"], themes: ["health", "disability", "grief"], method: "submittable", fee: "fee", feeAmount: 5, feeNote: "Waived for subscribers; waivers on request.", pays: "yes",
     notes: "Writing about health, healing, illness, the mind and the body." },
   { slug: "wordgathering", name: "Wordgathering", url: "https://wordgathering.com/submissions/",
     genres: ["fiction", "nonfiction", "poetry"], themes: ["disability"], method: "email",

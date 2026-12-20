@@ -769,3 +769,39 @@ test("submission tracker", async () => {
   expect((await o.post("/api/submissions", { venueId: sun.id, projectIds: [p.id] })).status).toBe(404);
   expect((await c.del(`/api/submissions/${b.id}`)).status).toBe(200);
 });
+
+test("submission fees: known fees fill in, can be changed, custom venues keep a usual fee", async () => {
+  await seedVenues();
+  const c = await user("fee_tracker");
+  const p = (await c.post("/api/projects", { type: "personal_essay", title: "Small Things" })).data.project;
+  const page = (await c.get(`/api/projects/${p.id}`)).data.nodes.find((n: any) => n.kind === "page");
+  await c.put(`/api/nodes/${page.id}`, { body: words(300) });
+  const { venues } = (await c.get("/api/venues")).data;
+  const brevity = venues.find((v: any) => v.slug === "brevity");
+  const sun = venues.find((v: any) => v.slug === "the-sun");
+  const kveller = venues.find((v: any) => v.slug === "kveller");
+  expect(brevity).toMatchObject({ fee: "fee", feeAmount: 3 });
+  expect(sun).toMatchObject({ fee: "some", feeAmount: 2.5 });
+  // Always-charges venue with a known amount → filled in.
+  const a = (await c.post("/api/submissions", { venueId: brevity.id, projectIds: [p.id] })).data.submission;
+  expect(a.fee).toBe(3);
+  // Sometimes-charges venue → left for the writer unless given.
+  const b = (await c.post("/api/submissions", { venueId: sun.id, projectIds: [p.id] })).data.submission;
+  expect(b.fee).toBe(null);
+  const b2 = (await c.post("/api/submissions", { venueId: sun.id, projectIds: [p.id], fee: "$2.50" })).data.submission;
+  expect(b2.fee).toBe(2.5);
+  // Explicit zero, and unknown-fee venue stays null.
+  expect((await c.post("/api/submissions", { venueId: brevity.id, projectIds: [p.id], fee: 0 })).data.submission.fee).toBe(0);
+  expect((await c.post("/api/submissions", { venueId: kveller.id, projectIds: [p.id] })).data.submission.fee).toBe(kveller.fee === "free" ? 0 : null);
+  // Edit and clear.
+  expect((await c.put(`/api/submissions/${a.id}`, { fee: 4.25 })).data.submission.fee).toBe(4.25);
+  expect((await c.put(`/api/submissions/${a.id}`, { status: "declined" })).data.submission.fee).toBe(4.25);
+  expect((await c.put(`/api/submissions/${a.id}`, { fee: null })).data.submission.fee).toBe(null);
+  expect((await c.put(`/api/submissions/${a.id}`, { fee: "lots" })).status).toBe(400);
+  expect((await c.put(`/api/submissions/${a.id}`, { fee: -1 })).status).toBe(400);
+  // Custom publication with a usual fee.
+  const mine = (await c.post("/api/venues", { name: "Pricey Quarterly", genres: ["nonfiction"], fee: "fee", feeAmount: "7.5", feeNote: "Free for subscribers" })).data.venue;
+  expect(mine).toMatchObject({ fee: "fee", feeAmount: 7.5, feeNote: "Free for subscribers" });
+  expect((await c.post("/api/submissions", { venueId: mine.id, projectIds: [p.id] })).data.submission.fee).toBe(7.5);
+  expect((await c.post("/api/venues", { name: "Bad Fee", genres: ["nonfiction"], feeAmount: "abc" })).status).toBe(400);
+});

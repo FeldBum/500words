@@ -1808,6 +1808,15 @@
   }
 
   // ---------- submissions ----------
+  const money = (n) => "$" + (Number.isInteger(n) ? fmt(n) : Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+  // What a publication usually charges: { label, cls, amount, title }.
+  function feeInfo(v) {
+    const amt = typeof v.feeAmount === "number" ? v.feeAmount : null;
+    if (v.fee === "free") return { label: "No fee", cls: "good", amount: 0, title: v.feeNote || "" };
+    if (v.fee === "fee") return { label: amt != null ? `${money(amt)} fee` : "Charges a fee", cls: "warn", amount: amt, title: v.feeNote || "" };
+    if (v.fee === "some") return { label: amt != null ? `${money(amt)} fee (sometimes)` : "Fee sometimes", cls: "warn", amount: amt, title: v.feeNote || "" };
+    return { label: "Fee: check guidelines", cls: "", amount: null, title: "We haven't confirmed whether this publication charges a fee." };
+  }
   const fillEl = (el, ...kids) => el.replaceChildren(...kids.flat(Infinity).filter((k) => k != null && k !== false).map((k) => (k instanceof Node ? k : document.createTextNode(String(k)))));
   const GENRE_LABEL = { fiction: "Fiction", flash: "Flash fiction", nonfiction: "Essay / nonfiction", article: "Article / op-ed", poetry: "Poetry" };
   const GENRE_WORD = { fiction: "short story", flash: "flash fiction", nonfiction: "essay", article: "article", poetry: "poems" };
@@ -1858,9 +1867,8 @@
     if (v.pays === "yes") b.push(h("span", { class: "badge good" }, "Pays"));
     if (v.pays === "token") b.push(h("span", { class: "badge" }, "Small payment"));
     if (v.pays === "no") b.push(h("span", { class: "badge" }, "Unpaid"));
-    if (v.fee === "free") b.push(h("span", { class: "badge good" }, "No fee"));
-    if (v.fee === "fee") b.push(h("span", { class: "badge warn" }, "Fee"));
-    if (v.fee === "some") b.push(h("span", { class: "badge warn" }, "Fee sometimes"));
+    const fi = feeInfo(v);
+    b.push(h("span", { class: "badge " + fi.cls, title: fi.title || null }, fi.label));
     if (v.simultaneous === true) b.push(h("span", { class: "badge" }, "Simultaneous OK"));
     if (v.simultaneous === false) b.push(h("span", { class: "badge warn" }, "No simultaneous"));
     b.push(h("span", { class: "badge" }, METHOD_LABEL[v.method] || v.method));
@@ -1891,6 +1899,12 @@
     const subs = d.submissions;
     const out = subs.filter((x) => x.status === "sent");
     const miss = contactMissing(d.contact);
+    const year = today().slice(0, 4);
+    const feeTotal = (list) => list.reduce((a, x) => a + (x.fee || 0), 0);
+    const spentYear = feeTotal(subs.filter((x) => x.sentAt.startsWith(year)));
+    const spentAll = feeTotal(subs);
+    const paidCount = subs.filter((x) => x.fee > 0).length;
+    const unknownFees = subs.filter((x) => x.fee == null).length;
     const byPiece = new Map();
     for (const sb of subs) for (const pid of sb.projectIds) { if (!byPiece.has(pid)) byPiece.set(pid, []); byPiece.get(pid).push(sb); }
     // Accepted pieces that are still out elsewhere.
@@ -1915,13 +1929,25 @@
         if (t == null) return;
         try { await api("PUT", `/api/submissions/${sb.id}`, { notes: t }); render(); } catch (e) { toast(e.message, true); }
       } }, sb.notes ? "Notes ✎" : "Add note");
+      const feeBtn = h("button", { class: "btn ghost small fee-btn" + (sb.fee == null ? " unset" : ""), title: "What this submission cost", onclick: async () => {
+        const val = await modal((box, close) => {
+          const inp = h("input", { class: "text fee-input", type: "text", inputmode: "decimal", placeholder: "$0.00", autofocus: true, value: sb.fee == null ? "" : String(sb.fee) });
+          box.append(h("form", { onsubmit: (e) => { e.preventDefault(); close({ v: inp.value }); } },
+            h("h2", null, "Submission fee"),
+            h("p", { class: "muted", style: { marginTop: "-6px" } }, `${sb.title} → ${sb.venueName}`),
+            h("label", { class: "field" }, h("span", null, "What you paid (0 if it was free)"), inp),
+            h("div", { class: "actions" }, h("button", { type: "button", class: "btn ghost", onclick: () => close(null) }, "Cancel"), h("button", { class: "btn primary" }, "Save"))));
+        });
+        if (!val) return;
+        try { await api("PUT", `/api/submissions/${sb.id}`, { fee: val.v.trim() === "" ? null : val.v }); render(); } catch (e) { toast(e.message, true); }
+      } }, sb.fee == null ? "Add fee" : sb.fee === 0 ? "Free" : `${money(sb.fee)} fee`);
       return h("div", { class: "sub-row status-" + sb.status },
         h("div", { style: { minWidth: "0" } },
           h("div", { class: "sub-title" }, sb.title),
           h("div", { class: "faint", style: { fontSize: "14.5px" } }, "to ", sb.venueUrl ? h("a", { href: sb.venueUrl, target: "_blank", rel: "noopener noreferrer" }, sb.venueName) : sb.venueName,
             ` · sent ${prettyDate(sb.sentAt)}`, sb.status === "sent" ? ` · ${plural(daysSince(sb.sentAt), "day")} out` : sb.respondedAt ? ` · ${STATUS_LABEL[sb.status].toLowerCase()} ${prettyDate(sb.respondedAt)}` : ""),
           sb.notes ? h("div", { class: "sub-notes" }, sb.notes) : null),
-        h("div", { class: "row", style: { gap: "6px" } }, sel, notes,
+        h("div", { class: "row", style: { gap: "6px" } }, sel, feeBtn, notes,
           h("div", { class: "menu-wrap" }, h("button", { class: "iconbtn", title: "More", onclick: (e) => popMenu(e.currentTarget, [
             { text: "Remove from tracker", danger: true, onClick: async () => { if (await confirmBox("Remove this submission?", "It comes off your tracker. Nothing is sent to the publication.", "Remove", true)) { await api("DELETE", `/api/submissions/${sb.id}`); render(); } } },
           ]) }, icon(ICONS.more)))));
@@ -1939,7 +1965,11 @@
         h("div", null, h("b", null, fmt(out.length)), h("span", null, "out now")),
         h("div", null, h("b", null, fmt(subs.filter((x) => x.status === "accepted").length)), h("span", null, "accepted")),
         h("div", null, h("b", null, fmt(subs.filter((x) => x.status === "declined").length)), h("span", null, "declined")),
-        h("div", null, h("b", null, fmt(subs.length)), h("span", null, "sent in all"))),
+        h("div", null, h("b", null, fmt(subs.length)), h("span", null, "sent in all")),
+        h("div", { title: `All time: ${money(spentAll)} across ${plural(paidCount, "paid submission")}` }, h("b", null, money(spentYear)), h("span", null, `fees in ${year}`))),
+      subs.length ? h("p", { class: "faint", style: { fontSize: "14px", margin: "-6px 0 16px" } },
+        `Fees all time: ${money(spentAll)}`, paidCount ? ` · ${plural(paidCount, "paid submission")}, ${plural(subs.length - paidCount - unknownFees, "free one")}` : "",
+        unknownFees ? ` · ${plural(unknownFees, "submission")} with no fee recorded` : "") : null,
       subs.length ? h("div", { class: "stack" }, subs.map(row))
         : h("div", { class: "empty-desk" }, h("h2", null, "Nothing out yet"), h("p", null, "Pick a finished story, essay or set of poems, find publications that suit it, and 500words will package it the way editors expect."),
           h("button", { class: "btn primary", onclick: () => go("/submit/new") }, "Start a submission"))));
@@ -2059,7 +2089,7 @@
       const sentHere = (v) => d.submissions.filter((s) => s.venueId === v.id && s.projectIds.some((id) => selected.some((p) => p.id === id)));
       let list = venues.map((v) => ({ v, fit: venueFit(v, selected, themes) })).filter((x) => x.fit);
       if (filters.pays) list = list.filter((x) => x.v.pays === "yes" || x.v.pays === "token");
-      if (filters.free) list = list.filter((x) => x.v.fee === "free" || !x.v.fee);
+      if (filters.free) list = list.filter((x) => x.v.fee === "free" || x.v.fee === "some");
       if (filters.sim) list = list.filter((x) => x.v.simultaneous !== false);
       if (filters.fits) list = list.filter((x) => !x.fit.problems.length);
       if (filters.q) { const q = filters.q.toLowerCase(); list = list.filter((x) => (x.v.name + " " + (x.v.notes || "")).toLowerCase().includes(q)); }
@@ -2076,6 +2106,7 @@
             h("button", { class: "btn small primary", onclick: () => { chosen = x.v; step = 3; draw(); } }, "Choose")),
           venueBadges(x.v, x.fit),
           x.v.notes ? h("p", { class: "venue-notes" }, x.v.notes) : null,
+          x.v.feeNote ? h("p", { class: "fee-note" }, "Fee: ", x.v.feeNote) : null,
           x.fit.problems.length ? h("div", { class: "error", style: { fontSize: "14px" } }, x.fit.problems.join(" · ")) : null,
           prev.length ? h("div", { class: "faint", style: { fontSize: "14px" } }, prev.map((s) => `Already sent ${prettyDate(s.sentAt)} — ${STATUS_LABEL[s.status].toLowerCase()}`).join("; ")) : null);
       };
@@ -2093,7 +2124,7 @@
           h("p", { class: "muted", style: { marginTop: "0", fontSize: "15.5px" } }, "Tag the themes it really engages with, and publications that look for them rise to the top."),
           chips, aiBox,
           h("h2", { style: { fontSize: "20px", margin: "28px 0 8px" } }, "Publications"),
-          h("div", { class: "row wrap", style: { gap: "16px", marginBottom: "14px" } }, search, fsw("fits", "Fits its limits"), fsw("pays", "Pays"), fsw("free", "No fee"), fsw("sim", "Simultaneous OK")),
+          h("div", { class: "row wrap", style: { gap: "16px", marginBottom: "14px" } }, search, fsw("fits", "Fits its limits"), fsw("pays", "Pays"), fsw("free", "Free option"), fsw("sim", "Simultaneous OK")),
           matched.length ? [h("div", { class: "label", style: { margin: "6px 0 8px" } }, "Looking for what you wrote about"), h("div", { class: "stack" }, matched.map(vcard))] : null,
           rest.length ? [h("div", { class: "label", style: { margin: "22px 0 8px" } }, matched.length ? "Also open to it" : "Open to it"), h("div", { class: "stack" }, rest.map(vcard))] : null,
           !list.length ? h("p", { class: "muted" }, "Nothing matches those filters.") : null,
@@ -2127,6 +2158,12 @@
       const dlUrl = () => `/api/submit/package.docx?ids=${selected.map((p) => p.id).join(",")}&blind=${blind ? 1 : 0}&font=${font}`;
       const dl = h("a", { class: "btn primary", href: dlUrl() }, "Download manuscript (.docx)");
       const sentOn = h("input", { class: "text", type: "date", value: today(), max: today(), style: { maxWidth: "190px" } });
+      const fi = feeInfo(v);
+      const feeInput = h("input", { class: "text fee-input", type: "text", inputmode: "decimal", placeholder: "$0.00", value: fi.amount != null && v.fee !== "some" ? String(fi.amount) : v.fee === "free" ? "0" : "" });
+      const feeHint = v.fee === "free" ? "This publication doesn't charge a fee."
+        : v.fee === "fee" ? (fi.amount != null ? `They usually charge ${money(fi.amount)}. Change it if you paid something different.` : "They charge a fee — enter what you paid.")
+          : v.fee === "some" ? `${fi.amount != null ? `Usually ${money(fi.amount)} online` : "A fee applies sometimes"}${v.feeNote ? " — " + v.feeNote.replace(/\.$/, "") : ""}. Enter what you paid, or 0.`
+            : "We haven't confirmed whether they charge. Enter what you paid, or 0 if it was free.";
       const subject = `Submission: ${GENRE_LABEL[first.genre] || "Writing"} — ${selected.map((p) => p.title).join(", ")}`;
       const sendStep = v.method === "email" && v.email
         ? h("div", null,
@@ -2145,6 +2182,7 @@
           h("h2", null, `${selected.map((p) => p.title).join(" · ")} → ${v.name}`),
           venueBadges(v, venueFit(v, selected, themesOf())),
           v.notes ? h("p", { class: "venue-notes" }, v.notes) : null,
+          v.feeNote ? h("p", { class: "fee-note" }, "Fee: ", v.feeNote) : null,
           v.url ? h("a", { href: v.url, target: "_blank", rel: "noopener noreferrer" }, "Read their current guidelines ↗") : null),
         miss.length ? h("div", { class: "alert" }, `Your manuscript and letter are missing your ${miss.join(", ")}. `, link("/settings#submission-details", null, "Add them in Settings"), ", then come back.") : null,
         h("div", { class: "pkg" },
@@ -2169,11 +2207,14 @@
           h("div", { class: "pkg-step" }, h("span", { class: "num" }, "3"), h("div", null, h("h3", null, "Send it"), sendStep)),
           h("div", { class: "pkg-step" }, h("span", { class: "num" }, "4"), h("div", null,
             h("h3", null, "Track it"),
-            h("p", { class: "muted" }, "Once it's sent, add it to your tracker so you know what's out and where."),
+            h("p", { class: "muted" }, "Once it's sent, add it to your tracker so you know what's out, where, and what it cost."),
             h("div", { class: "row wrap" }, h("span", { class: "muted" }, "Sent on"), sentOn,
+              h("span", { class: "muted" }, "Fee paid"), feeInput),
+            h("p", { class: "faint", style: { fontSize: "14px", margin: "6px 0 10px" } }, feeHint),
+            h("div", { class: "row" },
               h("button", { class: "btn primary", onclick: async () => {
                 try {
-                  await api("POST", "/api/submissions", { venueId: v.id, projectIds: selected.map((p) => p.id), sentAt: sentOn.value });
+                  await api("POST", "/api/submissions", { venueId: v.id, projectIds: selected.map((p) => p.id), sentAt: sentOn.value, fee: feeInput.value.trim() === "" ? null : feeInput.value });
                   toast(`Logged: ${v.name}.`);
                   go("/submit");
                 } catch (e) { toast(e.message, true); }
@@ -2207,7 +2248,8 @@
               h("button", { class: "btn small danger", onclick: async () => { if (await confirmBox(`Remove ${v.name}?`, "It comes off your list of publications. Your tracker keeps its name.", "Remove", true)) { await api("DELETE", `/api/venues/${v.id}`); render(); } } }, "Remove")) : null),
           (v.themes || []).length ? h("div", { class: "fit-hits" }, "Looks for: ", v.themes.map((t) => d.themes[t] ? d.themes[t].label : t).join(", "), v.general ? " (and open to anything)" : "") : null,
           venueBadges(v, null),
-          v.notes ? h("p", { class: "venue-notes" }, v.notes) : null)));
+          v.notes ? h("p", { class: "venue-notes" }, v.notes) : null,
+          v.feeNote ? h("p", { class: "fee-note" }, "Fee: ", v.feeNote) : null)));
     };
     async function venueForm(existing) {
       const r = await modal((box, close) => {
@@ -2231,6 +2273,8 @@
         const pays = h("select", { class: "text" }, [["", "Not sure"], ["yes", "Yes"], ["token", "A little"], ["no", "No"]].map(([k, v]) => h("option", { value: k, selected: (e.pays || "") === k ? true : null }, v)));
         const fee = h("select", { class: "text" }, [["", "Not sure"], ["free", "Free"], ["some", "Sometimes"], ["fee", "Charges a fee"]].map(([k, v]) => h("option", { value: k, selected: (e.fee || "") === k ? true : null }, v)));
         const sim = h("select", { class: "text" }, [["", "Not sure"], ["yes", "Yes"], ["no", "No"]].map(([k, v]) => h("option", { value: k, selected: (e.simultaneous === true ? "yes" : e.simultaneous === false ? "no" : "") === k ? true : null }, v)));
+        const feeAmount = h("input", { class: "text fee-input", type: "text", inputmode: "decimal", placeholder: "$3.00", value: e.feeAmount != null ? String(e.feeAmount) : "" });
+        const feeNote = h("input", { class: "text", maxlength: 200, placeholder: "e.g. Free by mail; waived for subscribers", value: e.feeNote || "" });
         const blind = h("input", { type: "checkbox", checked: !!e.blind });
         const period = h("input", { class: "text", value: e.period || "", placeholder: "e.g. Year-round, or Sept – May" });
         const notes = h("textarea", { class: "text", rows: 3, maxlength: 600 }); notes.value = e.notes || "";
@@ -2241,7 +2285,7 @@
         box.append(h("form", { class: "stack", onsubmit: async (ev) => {
           ev.preventDefault(); err.textContent = "";
           const payload = { name: name.value, url: url.value, genres: [...genres], themes: [...themes], maxWords: maxWords.value, maxPoems: maxPoems.value,
-            method: method.value, email: email.value, pays: pays.value, fee: fee.value, simultaneous: sim.value === "" ? undefined : sim.value === "yes", blind: blind.checked, period: period.value, notes: notes.value };
+            method: method.value, email: email.value, pays: pays.value, fee: fee.value, feeAmount: feeAmount.value, feeNote: feeNote.value, simultaneous: sim.value === "" ? undefined : sim.value === "yes", blind: blind.checked, period: period.value, notes: notes.value };
           try { const res = existing ? await api("PUT", `/api/venues/${existing.id}`, payload) : await api("POST", "/api/venues", payload); close(res.venue); } catch (ex) { err.textContent = ex.message; }
         } },
           h("h2", null, existing ? `Edit ${existing.name}` : "Add a publication"),
@@ -2252,6 +2296,7 @@
           grid(f("Word limit", maxWords), f("Most poems", maxPoems), f("How to submit", method)),
           f("Submission email (if by email)", email),
           grid(f("Pays?", pays), f("Fee?", fee), f("Simultaneous?", sim)),
+          grid(f("Usual fee", feeAmount), h("div", { class: "span2" }, f("About the fee", feeNote))),
           f("Reading period", period),
           h("label", { class: "switch small" }, blind, h("span", { class: "knob" }), h("span", null, "Reads blind (no name on the manuscript)")),
           f("Notes", notes), err,

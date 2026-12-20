@@ -594,3 +594,9 @@ textarea.letter { font-family: var(--serif); font-size: 16px; line-height: 1.55;
   .topnav a { padding: 5px 6px; font-size: 14px; }
 }
 .sub-row .btn { white-space: nowrap; }
+.fee-input { max-width: 110px; }
+.fee-note { margin: 6px 0 0; font-size: 14px; color: var(--brass); }
+.fee-btn.unset { color: var(--ink-faint); }
+.form-grid .span2 { grid-column: span 2; }
+.sub-stats { grid-template-columns: repeat(5, 1fr); }
+@media (max-width: 860px) { .sub-stats { grid-template-columns: repeat(2, 1fr); } .form-grid .span2 { grid-column: auto; } }

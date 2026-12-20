@@ -131,6 +131,8 @@ const MIGRATIONS: string[] = [
     primary key (user_id, day)
   );
   `,
+  // 5: what each submission cost (null = not recorded)
+  `alter table submissions add column fee_cents int;`,
 ];
 
 export async function migrate() {

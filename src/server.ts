@@ -980,7 +980,7 @@ function submissionOut(r: any) {
     id: r.id, venueId: r.venue_id, venueName: r.venue_name, venueUrl: r.venue_url, projectIds: intList(r.project_ids), title: r.title,
     words: r.words, status: r.status, sentAt: r.sent_at instanceof Date ? r.sent_at.toISOString().slice(0, 10) : String(r.sent_at).slice(0, 10),
     respondedAt: r.responded_at ? (r.responded_at instanceof Date ? r.responded_at.toISOString().slice(0, 10) : String(r.responded_at).slice(0, 10)) : null,
-    notes: r.notes,
+    notes: r.notes, fee: r.fee_cents == null ? null : Number(r.fee_cents) / 100,
   };
 }
 
@@ -1070,6 +1070,14 @@ route("GET", "/api/venues", true, async (_c, user) => {
   return json({ venues: rows.map(venueOut) });
 });
 
+// Dollars (number or "3.50" / "$3") → cents; null when blank. Throws on nonsense.
+function feeOf(v: any): number | null {
+  if (v === undefined || v === null || v === "") return null;
+  const n = typeof v === "number" ? v : Number(String(v).replace(/[$,\s]/g, ""));
+  if (!Number.isFinite(n) || n < 0 || n > 1000) throw bad("Enter a fee between $0 and $1,000.");
+  return Math.round(n * 100);
+}
+
 function venueData(b: any) {
   const name = str(b.name, 160, "Name").trim();
   if (!name) throw bad("Give the publication a name.");
@@ -1089,6 +1097,8 @@ function venueData(b: any) {
     method, ...(email ? { email } : {}),
     ...(["yes", "token", "no"].includes(b.pays) ? { pays: b.pays } : {}),
     ...(["free", "some", "fee"].includes(b.fee) ? { fee: b.fee } : {}),
+    ...(feeOf(b.feeAmount) ? { feeAmount: feeOf(b.feeAmount)! / 100 } : {}),
+    ...(str(b.feeNote, 200, "Fee note").trim() ? { feeNote: str(b.feeNote, 200, "Fee note").trim() } : {}),
     ...(typeof b.simultaneous === "boolean" ? { simultaneous: b.simultaneous } : {}),
     blind: !!b.blind, notes: str(b.notes, 600, "Notes").trim(), period: str(b.period, 120, "Reading period").trim(),
   };
@@ -1125,17 +1135,20 @@ route("POST", "/api/submissions", true, async ({ req }, user) => {
     const w = await sql`select coalesce(sum(words), 0)::int as w from nodes where project_id = ${p.id} and kind in ('scene','page')`;
     words += w[0].w;
   }
+  let feeCents = b.fee !== undefined ? feeOf(b.fee) : null;
   let venueId: number | null = null, venueName = str(b.venueName, 160, "Publication").trim(), venueUrl = str(b.venueUrl, 500, "Link").trim();
   if (b.venueId) {
     const v = await sql`select * from venues where id = ${Number(b.venueId) || 0} and (owner_id is null or owner_id = ${user!.id})`;
     if (!v.length) throw bad("Unknown publication.");
     const d = venueOut(v[0]);
     venueId = d.id; venueName = d.name; venueUrl = d.url || "";
+    // Not given: use what the publication usually charges, if we know.
+    if (b.fee === undefined) feeCents = d.fee === "free" ? 0 : d.fee === "fee" && typeof d.feeAmount === "number" ? Math.round(d.feeAmount * 100) : null;
   }
   if (!venueName) throw bad("Which publication did you send it to?");
   const sentAt = /^\d{4}-\d{2}-\d{2}$/.test(b.sentAt || "") ? b.sentAt : dayIn(user!.timezone);
-  const r = await sql`insert into submissions (user_id, venue_id, venue_name, venue_url, project_ids, title, words, sent_at, notes)
-                      values (${user!.id}, ${venueId}, ${venueName}, ${venueUrl}, ${ids}, ${titles.join(" · ")}, ${words}, ${sentAt}::date, ${str(b.notes, 2000, "Notes")})
+  const r = await sql`insert into submissions (user_id, venue_id, venue_name, venue_url, project_ids, title, words, sent_at, notes, fee_cents)
+                      values (${user!.id}, ${venueId}, ${venueName}, ${venueUrl}, ${ids}, ${titles.join(" · ")}, ${words}, ${sentAt}::date, ${str(b.notes, 2000, "Notes")}, ${feeCents})
                       returning *`;
   return json({ submission: submissionOut(r[0]) }, 201);
 });
@@ -1150,7 +1163,8 @@ route("PUT", "/api/submissions/:id", true, async ({ req, params }, user) => {
   if (b.respondedAt !== undefined) responded = /^\d{4}-\d{2}-\d{2}$/.test(b.respondedAt || "") ? b.respondedAt : null;
   const notes = b.notes !== undefined ? str(b.notes, 2000, "Notes") : cur[0].notes;
   const sentAt = /^\d{4}-\d{2}-\d{2}$/.test(b.sentAt || "") ? b.sentAt : cur[0].sent_at;
-  const r = await sql`update submissions set status = ${status}, responded_at = ${responded}, notes = ${notes}, sent_at = ${sentAt}
+  const feeCents = b.fee !== undefined ? feeOf(b.fee) : cur[0].fee_cents;
+  const r = await sql`update submissions set status = ${status}, responded_at = ${responded}, notes = ${notes}, sent_at = ${sentAt}, fee_cents = ${feeCents}
                       where id = ${cur[0].id} returning *`;
   return json({ submission: submissionOut(r[0]) });
 });
